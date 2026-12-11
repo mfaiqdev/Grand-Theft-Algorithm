@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # GRAND THEFT ALGORITHM: Cache Me If You Can
 =======
 A 2D top-down heist game built with Python and Pygame. It is the **starter

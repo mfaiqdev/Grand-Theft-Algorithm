@@ -1,9 +1,6 @@
 <<<<<<< HEAD
 # GRAND THEFT ALGORITHM: Cache Me If You Can
 =======
-# GRAND THEFT ALGORITHM: Where AI Takes on AI
->>>>>>> da88e9c (updated readme game name.)
-
 A 2D top-down heist game built with Python and Pygame. It is the **starter
 foundation** for our Semester 3 *Data Structures & Algorithms* + *Artificial
 Intelligence* project.

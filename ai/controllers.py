@@ -1,8 +1,10 @@
 """
 controllers.py - THE PLACE WHERE AI AGENTS PLUG INTO THE GAME SCREENS.
 
-None of the agents is connected yet, so every function below returns None and
-the screens show "Awaiting AI Integration".
+The three classical racers (BFS, A*, Greedy) are connected: each one is an
+algorithms.route_follower.RouteFollower that plans with its search and walks
+the heist.  The other functions still return None, so those screens show
+"Awaiting AI Integration".
 
 A "controller" is any object with this method:
 
@@ -24,6 +26,9 @@ Example (once a trained Q-table exists):
         def choose_action(self, state):
             return self.agent.choose_action(state, explore=False)
 """
+
+from algorithms import astar, bfs, greedy
+from algorithms.route_follower import RouteFollower
 
 # The four planners compared on the Algorithm Race screen
 RACE_BFS = "bfs"
@@ -55,4 +60,7 @@ def create_security_controller(setup):
 
 def create_race_controller(name, setup):
     """One of the four Algorithm Race competitors (see the RACE_ names above)."""
-    return None
+    planners = {RACE_BFS: bfs, RACE_ASTAR: astar, RACE_GREEDY: greedy}
+    if name in planners:
+        return RouteFollower(planners[name])    # classical search walking the heist
+    return None                                 # the learning thief is not connected yet

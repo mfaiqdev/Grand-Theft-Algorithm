@@ -5,7 +5,9 @@ import unittest
 from environment.game import (
     Game, ACTION_WAIT, ALERT_CALM, ALERT_SUSPICIOUS, ALERT_ALARM,
     SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
+    SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD, SECURITY_ACTION_NAMES,
 )
+from environment.security import MODE_PATROL, MODE_CHASE
 
 
 class TestAlertActions(unittest.TestCase):
@@ -29,6 +31,74 @@ class TestAlertActions(unittest.TestCase):
         for expected in (ALERT_SUSPICIOUS, ALERT_CALM, ALERT_CALM):
             self.game.step(ACTION_WAIT, SECURITY_LOWER_ALERT)
             self.assertEqual(self.game.alert_level, expected)
+
+
+class TestLockDoorAction(unittest.TestCase):
+    def setUp(self):
+        self.game = Game(seed=5)
+        vault = self.game.vault
+        self.door = vault.locked_door_positions()[0]
+        vault.unlock_door(*self.door)            # the thief "opened" it
+        self.far_tile = (1, 1)
+
+    def test_lock_door_closes_an_open_door_again(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.assertTrue(self.game.vault.is_locked_door(*self.door))
+        self.assertIn(self.door, self.game.vault.locked_door_positions())
+
+    def test_nothing_happens_if_the_thief_was_never_seen(self):
+        self.game.last_known_pos = None
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.assertFalse(self.game.vault.is_locked_door(*self.door))
+
+    def test_a_door_with_someone_in_it_is_not_locked(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.thief.x, self.game.thief.y = self.door
+        self.game._lock_a_door()
+        self.assertFalse(self.game.vault.is_locked_door(*self.door))
+
+
+class TestSendGuardAction(unittest.TestCase):
+    def setUp(self):
+        self.game = Game(seed=5)
+
+    def test_send_guard_makes_the_closest_patrolling_guard_chase(self):
+        spot = self.game.thief.position
+        self.game.last_known_pos = spot
+        self.game.step(ACTION_WAIT, SECURITY_SEND_GUARD)
+        chasing = [g for g in self.game.security.guards if g.mode == MODE_CHASE]
+        self.assertEqual(len(chasing), 1)
+        self.assertEqual(chasing[0].target, spot)
+
+    def test_the_sent_guard_is_the_closest_one(self):
+        spot = self.game.thief.position
+        self.game.last_known_pos = spot
+        guards = self.game.security.guards
+        closest = min(guards, key=lambda g: abs(g.x - spot[0]) + abs(g.y - spot[1]))
+        self.game._send_a_guard()
+        self.assertIs([g for g in guards if g.mode == MODE_CHASE][0], closest)
+
+    def test_nothing_happens_if_the_thief_was_never_seen(self):
+        self.game.last_known_pos = None
+        self.game.step(ACTION_WAIT, SECURITY_SEND_GUARD)
+        self.assertTrue(all(g.mode == MODE_PATROL
+                            for g in self.game.security.guards))
+
+    def test_a_busy_guard_is_not_sent_twice(self):
+        self.game.last_known_pos = self.game.thief.position
+        for guard in self.game.security.guards:
+            guard.mode = MODE_CHASE
+            guard.target = (1, 1)
+        self.game._send_a_guard()
+        self.assertTrue(all(g.target == (1, 1) for g in self.game.security.guards))
+
+
+class TestActionNames(unittest.TestCase):
+    def test_every_action_has_a_name(self):
+        self.assertEqual(len(SECURITY_ACTION_NAMES), 5)
+        self.assertEqual(SECURITY_ACTION_NAMES[SECURITY_LOCK_DOOR], "LOCK DOOR")
+        self.assertEqual(SECURITY_ACTION_NAMES[SECURITY_SEND_GUARD], "SEND GUARD")
 
 
 if __name__ == "__main__":

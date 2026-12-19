@@ -13,9 +13,12 @@ This file never draws anything and never reads the keyboard.
 
 from environment.vault import (
     Vault, ITEM_KEY, ITEM_GOLD, ITEM_GEM, ITEM_ENERGY, LOOT_VALUES,
+    LOCKED_DOOR, OPEN_DOOR,
 )
 from environment.player import Thief
-from environment.security import SecuritySystem
+from environment.security import (
+    SecuritySystem, MODE_PATROL, MODE_CHASE, manhattan_distance,
+)
 
 # ---------------------------------------------------------------------------
 # Actions the thief can take
@@ -41,7 +44,10 @@ ACTION_VECTORS = {
 SECURITY_WAIT = 0
 SECURITY_RAISE_ALERT = 1
 SECURITY_LOWER_ALERT = 2
-SECURITY_ACTION_NAMES = ["WAIT", "RAISE ALERT", "LOWER ALERT"]
+SECURITY_LOCK_DOOR = 3
+SECURITY_SEND_GUARD = 4
+SECURITY_ACTION_NAMES = ["WAIT", "RAISE ALERT", "LOWER ALERT",
+                         "LOCK DOOR", "SEND GUARD"]
 
 # ---------------------------------------------------------------------------
 # Game status
@@ -351,6 +357,53 @@ class Game:
             self.alert_timer = SUSPICIOUS_HOLD_TICKS
             if self.alert_level == ALERT_CALM:
                 self.last_known_pos = None
+        elif security_action == SECURITY_LOCK_DOOR:
+            self._lock_a_door()
+        elif security_action == SECURITY_SEND_GUARD:
+            self._send_a_guard()
+
+    def _lock_a_door(self):
+        """
+        Lock again a door the thief opened, the one closest to where the
+        thief was last seen.  Does nothing if the thief has not been seen, no
+        door is open, or someone is standing in the doorway.
+        """
+        if self.last_known_pos is None:
+            return
+        busy_tiles = [self.thief.position]
+        busy_tiles += [guard.position for guard in self.security.guards]
+        open_doors = [
+            (x, y)
+            for y, row in enumerate(self.vault.grid)
+            for x, tile in enumerate(row)
+            if tile == OPEN_DOOR and (x, y) not in busy_tiles
+        ]
+        if not open_doors:
+            return
+        x, y = min(open_doors,
+                   key=lambda door: manhattan_distance(door, self.last_known_pos))
+        self.vault.grid[y][x] = LOCKED_DOOR
+        self.vault.locked_doors.add((x, y))
+        self.security.refresh_views(self.vault)
+
+    def _send_a_guard(self):
+        """
+        Send the closest patrolling guard to where the thief was last seen.
+        The guard walks there with A* (Guard._chase_step uses
+        algorithms/astar.py).  Does nothing if the thief has not been seen or
+        every guard is already busy.
+        """
+        if self.last_known_pos is None:
+            return
+        free_guards = [guard for guard in self.security.guards
+                       if guard.mode == MODE_PATROL]
+        if not free_guards:
+            return
+        guard = min(free_guards, key=lambda g: manhattan_distance(
+            g.position, self.last_known_pos))
+        guard.mode = MODE_CHASE
+        guard.target = self.last_known_pos
+        guard.lost_ticks = 0
 
     def _update_alert(self, thief_is_seen):
         """

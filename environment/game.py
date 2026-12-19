@@ -36,6 +36,14 @@ ACTION_VECTORS = {
 }
 
 # ---------------------------------------------------------------------------
+# Security actions
+# ---------------------------------------------------------------------------
+SECURITY_WAIT = 0
+SECURITY_RAISE_ALERT = 1
+SECURITY_LOWER_ALERT = 2
+SECURITY_ACTION_NAMES = ["WAIT", "RAISE ALERT", "LOWER ALERT"]
+
+# ---------------------------------------------------------------------------
 # Game status
 # ---------------------------------------------------------------------------
 STATUS_PLAYING = "playing"
@@ -183,9 +191,12 @@ class Game:
     # ------------------------------------------------------------------
     # Doing one step
     # ------------------------------------------------------------------
-    def step(self, action):
+    def step(self, action, security_action=None):
         """
         Advance the game by one tick.
+
+        action           the thief's move
+        security_action  the security side's choice (None means do nothing)
 
         Returns (state, reward, done, info)
             state  - dictionary from get_state()
@@ -205,6 +216,7 @@ class Game:
         if self.status == STATUS_PLAYING:
             reward += self._check_exhausted()
         if self.status == STATUS_PLAYING:
+            self._apply_security_action(security_action)
             reward += self._update_security()
         if self.status == STATUS_PLAYING:
             reward += self._check_caught()
@@ -325,6 +337,20 @@ class Game:
 
         self._update_alert(seen_by_camera or seen_by_guard)
         return reward
+
+    def _apply_security_action(self, security_action):
+        """Carry out the security side's choice.  None or WAIT does nothing."""
+        if security_action == SECURITY_RAISE_ALERT and self.alert_level < ALERT_ALARM:
+            self.alert_level += 1
+            if self.alert_level == ALERT_ALARM:
+                self.alert_timer = ALARM_HOLD_TICKS
+            else:
+                self.alert_timer = SUSPICIOUS_HOLD_TICKS
+        elif security_action == SECURITY_LOWER_ALERT and self.alert_level > ALERT_CALM:
+            self.alert_level -= 1
+            self.alert_timer = SUSPICIOUS_HOLD_TICKS
+            if self.alert_level == ALERT_CALM:
+                self.last_known_pos = None
 
     def _update_alert(self, thief_is_seen):
         """

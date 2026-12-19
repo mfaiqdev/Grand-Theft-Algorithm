@@ -14,7 +14,7 @@ from environment.game import (
     Game, STATUS_WON, STATUS_CAUGHT, STATUS_EXHAUSTED, STATUS_TIMEOUT,
 )
 from environment.seeds import seeds_for_split, split_of_seed, SPLITS, SPLIT_TRAIN
-from ai.thief_agent import ThiefAgent
+from ai.thief_goal_agent import ThiefGoalAgent
 
 MAX_STEPS = 5000     # a game is stopped after this many moves
 
@@ -63,9 +63,11 @@ def train(episodes=2000, report_every=100, seeds=None, agent=None):
     seeds   None = the fixed demo vault, or a list of vault seeds to use in turn.
     The totals for the whole run are stored in agent.outcome_counts.
     """
+
     game = Game()
     if agent is None:
-        agent = ThiefAgent()
+        agent = ThiefGoalAgent()
+    agent.attach(game)
 
     block_reward = 0.0
     block_games = 0
@@ -102,6 +104,7 @@ def train(episodes=2000, report_every=100, seeds=None, agent=None):
 def evaluate(agent, seeds=None, episodes=100):
     """Play with learning and exploration switched off. Returns the counts."""
     game = Game()
+    agent.attach(game)
     counts = empty_counts()
     for episode in range(episodes):
         seed = None if seeds is None else seeds[episode % len(seeds)]
@@ -117,7 +120,7 @@ def main():
     parser.add_argument("--split", choices=SPLITS, help="use seeds from this group")
     parser.add_argument("--vaults", type=int, default=100, help="how many seeds from the group")
     parser.add_argument("--evaluate", metavar="Q_TABLE", help="test a saved table, no learning")
-    parser.add_argument("--save", default="thief_q_table.pkl")
+    parser.add_argument("--save", default="thief_goal_q_table.pkl")
     options = parser.parse_args()
 
     seeds = None
@@ -131,7 +134,7 @@ def main():
         seeds = seeds_for_split(options.split, options.vaults)
 
     if options.evaluate:
-        agent = ThiefAgent()
+        agent = ThiefGoalAgent()
         agent.load(options.evaluate)
         counts = evaluate(agent, seeds, options.episodes)
         print(f"Evaluation of {options.episodes} games | {describe_counts(counts)}")

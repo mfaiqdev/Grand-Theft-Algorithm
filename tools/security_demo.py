@@ -5,6 +5,7 @@ Run it from the project folder:
     python -m tools.security_demo
 """
 
+from ai.security_reward import security_reward
 from ai.security_state import get_security_state, describe_state
 from environment.game import (
     Game, ACTION_WAIT, ALERT_NAMES, SECURITY_ACTION_NAMES, ALERT_ALARM,
@@ -43,7 +44,27 @@ def show_security_state():
     print("  ", describe_state(state))
 
 
+def show_rewards():
+    """Plays one real game with a scripted thief and totals security's points."""
+    import random
+    from ml.simulation_thief import SimulationThief
+
+    game = Game(seed=5)
+    thief = SimulationThief(random.Random(5))
+    total = 0.0
+    print("Security reward (seed 5, scripted thief, security only waits)")
+    while not game.is_over() and game.tick < 300:
+        _, _, _, info = game.step(thief.choose_action(game), SECURITY_WAIT)
+        points = security_reward(game, info, SECURITY_WAIT)
+        total += points
+        if points != 0 and (game.is_over() or info["events"]):
+            print(f"  Step {game.tick}: {points:+.1f}  events: {info['events']}")
+    print(f"Game ended: {game.status} after {game.tick} steps, total = {total:+.1f}")
+
+
 if __name__ == "__main__":
     show_alert_actions()
     print()
     show_security_state()
+    print()
+    show_rewards()

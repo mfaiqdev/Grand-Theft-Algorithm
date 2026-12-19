@@ -1,4 +1,4 @@
-# COUNTERPLAY: Where AI Takes on AI
+# GRAND THEFT ALGORITHM: Cache Me If You Can
 
 A 2D top-down heist simulation in Python and Pygame for our Semester 3 *Data
 Structures & Algorithms* + *Artificial Intelligence* project.

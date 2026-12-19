@@ -80,7 +80,7 @@ class RacePanel:
     def numbers(self):
         """(states, length, cost, time) as text.  Only real values are shown."""
         stats = self.stats()
-        if self.run.controller is None and self.preview is not None:
+        if not stats and self.preview is not None:       # before the race: the preview
             result = self.preview.result
             stats = {"states": result.nodes_expanded, "time_ms": result.time_ms}
             if result.found:
@@ -93,6 +93,8 @@ class RacePanel:
 
     def status_text(self):
         if self.run.controller is not None:
+            if not self.stats() and self.preview is not None:
+                return "Route preview (race not started)"
             return self.stats().get("status", "Agent connected")
         if self.preview is not None:
             return "Route preview only"

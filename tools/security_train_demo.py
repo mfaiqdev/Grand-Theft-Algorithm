@@ -18,8 +18,8 @@ from ai.security_state import describe_state
 from environment.game import SECURITY_ACTION_NAMES
 
 TRAIN_ROUNDS = 5
-GAMES_PER_ROUND = 100
-TEST_GAMES = 60
+GAMES_PER_ROUND = 600
+TEST_GAMES = 150
 
 
 def show(title, result):
@@ -30,7 +30,7 @@ def show(title, result):
 
 def main():
     random.seed(1)
-    agent = SecurityAgent()
+    agent = SecurityAgent(epsilon_decay=0.999)   # explore slowly: many games
     weak, normal = security_training.GUARDS_WEAK, security_training.GUARDS_NORMAL
 
     print(f"WEAK guards, {TEST_GAMES} vaults the AI never trains on:")

@@ -34,8 +34,9 @@ class AIvsAIScreen(ModeScreen):
         self.restart()
 
     def restart(self):
-        self.run = MissionRun(self.setup, create_ai_vs_ai_thief(self.setup))
         self.security_controller = create_security_controller(self.setup)
+        self.run = MissionRun(self.setup, create_ai_vs_ai_thief(self.setup),
+                              self.security_controller)
         self.renderer = Renderer(self.run.game)
         self.popup = None
         self.paused = False

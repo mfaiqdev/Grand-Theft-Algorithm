@@ -29,6 +29,7 @@ Example (once a trained Q-table exists):
 
 from algorithms import astar, bfs, greedy
 from algorithms.route_follower import RouteFollower
+from ai.security_controller import load_security_controller
 
 # The four planners compared on the Algorithm Race screen
 RACE_BFS = "bfs"
@@ -51,11 +52,12 @@ def create_security_controller(setup):
     """
     The learning security in "AI vs AI".
 
-    Note: Game.step() only accepts the thief's action today.  The Security AI
-    work has to extend the environment before a security controller can act;
-    describe() output will already be shown by the screen.
+    Loads the trained notebook (ai/models/security_q.pkl, made by
+    tools/train_security.py).  Returns None if there is no saved model, and the
+    screen then says "Security: built-in rules for now".  Unlike the other
+    controllers, its choose_action() takes the Game (see ai/security_controller.py).
     """
-    return None
+    return load_security_controller()
 
 
 def create_race_controller(name, setup):

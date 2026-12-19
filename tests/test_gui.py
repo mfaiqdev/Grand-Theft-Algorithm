@@ -176,7 +176,16 @@ class TestSecurityChoicePerMode(GuiTest):
         screen = self.app.screen
         self.assertIn("Awaiting AI Integration", screen.matchup_text())
         screen.run.controller = OnlyForTests()
+        screen.security_controller = None         # the trained Security AI is not loaded
         self.assertIn("built-in rules", screen.matchup_text())
+
+    def test_ai_vs_ai_header_is_plain_when_both_sides_are_connected(self):
+        self.open_setup("AI vs AI")
+        self.click("Start")
+        screen = self.app.screen
+        screen.run.controller = OnlyForTests()
+        self.assertIsNotNone(screen.security_controller)   # the saved Security AI
+        self.assertNotIn("built-in rules", screen.matchup_text())
 
     def test_only_the_human_mode_talks_to_a_player_when_paused(self):
         for mode, expected in (("Human vs AI", "The facility waits for you."),

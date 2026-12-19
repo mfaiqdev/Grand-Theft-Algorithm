@@ -78,6 +78,7 @@ REQUIRED_LOOT = 1                # loot items needed before the exit works
 
 ALARM_HOLD_TICKS = 40            # how long ALARM lasts after the thief is last seen
 SUSPICIOUS_HOLD_TICKS = 30       # how long SUSPICIOUS lasts
+DOOR_LOCK_TICKS = 20             # how long a door locked by security stays locked
 
 # Rewards (not used by the GUI; they are for future AI training)
 REWARD_STEP = -0.1
@@ -138,6 +139,7 @@ class Game:
         self.alert_level = ALERT_CALM
         self.alert_timer = 0
         self.last_known_pos = None       # where the thief was last spotted
+        self.relocked_doors = {}         # door -> ticks left until it opens again
         self.events = []                 # events from the most recent step
         self.total_reward = 0.0
 
@@ -222,6 +224,7 @@ class Game:
         if self.status == STATUS_PLAYING:
             reward += self._check_exhausted()
         if self.status == STATUS_PLAYING:
+            self._count_down_relocked_doors()
             self._apply_security_action(security_action)
             reward += self._update_security()
         if self.status == STATUS_PLAYING:
@@ -271,6 +274,7 @@ class Game:
         self.thief.spend_energy(WAIT_ENERGY_COST)
         if self.thief.has_key:
             self.vault.unlock_door(door_x, door_y)
+            self.relocked_doors.pop((door_x, door_y), None)
             self.thief.has_key = False          # the key is used up
             self.events.append(EVENT_DOOR_UNLOCKED)
             return REWARD_UNLOCK
@@ -365,8 +369,10 @@ class Game:
     def _lock_a_door(self):
         """
         Lock again a door the thief opened, the one closest to where the
-        thief was last seen.  Does nothing if the thief has not been seen, no
-        door is open, or someone is standing in the doorway.
+        thief was last seen.  The lock only lasts DOOR_LOCK_TICKS ticks (there
+        is only one key, so a permanent lock could never be opened again).
+        Does nothing if the thief has not been seen, no door is open, or
+        someone is standing in the doorway.
         """
         if self.last_known_pos is None:
             return
@@ -384,7 +390,17 @@ class Game:
                    key=lambda door: manhattan_distance(door, self.last_known_pos))
         self.vault.grid[y][x] = LOCKED_DOOR
         self.vault.locked_doors.add((x, y))
+        self.relocked_doors[(x, y)] = DOOR_LOCK_TICKS
         self.security.refresh_views(self.vault)
+
+    def _count_down_relocked_doors(self):
+        """Every tick, doors locked by security get closer to opening again."""
+        for door in list(self.relocked_doors):
+            self.relocked_doors[door] -= 1
+            if self.relocked_doors[door] <= 0:
+                del self.relocked_doors[door]
+                self.vault.unlock_door(*door)
+                self.security.refresh_views(self.vault)
 
     def _send_a_guard(self):
         """

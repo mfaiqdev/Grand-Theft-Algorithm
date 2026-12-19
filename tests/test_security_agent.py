@@ -87,9 +87,9 @@ class SecurityTrainingTests(unittest.TestCase):
         seen = []
         original = security_training.play_game
 
-        def spy(agent, seed, learn=True, always_wait=False):
+        def spy(agent, seed, learn=True, always_wait=False, guards="normal"):
             seen.append(seed)
-            return original(agent, seed, learn, always_wait)
+            return original(agent, seed, learn, always_wait, guards)
 
         security_training.play_game = spy
         try:
@@ -98,6 +98,41 @@ class SecurityTrainingTests(unittest.TestCase):
             security_training.play_game = original
         self.assertEqual(len(seen), 4)
         self.assertTrue(all(split_of_seed(s) == "train" for s in seen))
+
+
+class WeakGuardsTests(unittest.TestCase):
+    def test_weak_guards_are_only_weak_inside_the_block(self):
+        from environment import security
+        normal = (security.GUARD_CHASE_INTERVAL, security.GUARD_GIVE_UP_TICKS)
+        with security_training.guard_strength("weak"):
+            self.assertEqual(security.GUARD_CHASE_INTERVAL,
+                             security_training.WEAK_CHASE_INTERVAL)
+            self.assertEqual(security.GUARD_GIVE_UP_TICKS,
+                             security_training.WEAK_GIVE_UP_TICKS)
+        self.assertEqual((security.GUARD_CHASE_INTERVAL,
+                          security.GUARD_GIVE_UP_TICKS), normal)
+
+    def test_the_real_settings_come_back_even_after_an_error(self):
+        from environment import security
+        normal = security.GUARD_CHASE_INTERVAL
+        try:
+            with security_training.guard_strength("weak"):
+                raise RuntimeError("something broke")
+        except RuntimeError:
+            pass
+        self.assertEqual(security.GUARD_CHASE_INTERVAL, normal)
+
+    def test_an_unknown_strength_is_refused(self):
+        with self.assertRaises(ValueError):
+            with security_training.guard_strength("super"):
+                pass
+
+    def test_weak_guards_catch_the_thief_less_often(self):
+        agent = SecurityAgent()
+        normal = security_training.evaluate(agent, 30, always_wait=True)
+        weak = security_training.evaluate(agent, 30, always_wait=True,
+                                          guards="weak")
+        self.assertLess(weak["catch_rate"], normal["catch_rate"])
 
 
 if __name__ == "__main__":

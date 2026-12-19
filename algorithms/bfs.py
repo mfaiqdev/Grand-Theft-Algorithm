@@ -29,6 +29,10 @@ Interface (shared by bfs.py, dfs.py, greedy.py and astar.py)
 ------------------------------------------------------------
     find_path(vault, start, goal) -> list of (x, y) tiles, or None
     search(graph, start, goal)    -> generator of SearchStep snapshots
+
+Extra, only in BFS
+------------------
+    distances_from(graph, source) -> {tile: steps} for every reachable tile
 """
 
 from algorithms.data_structures import Queue
@@ -76,6 +80,30 @@ def search(graph, start, goal):
 
     # The queue ran out before we reached the goal: no path exists.
     yield SearchStep(None, frontier, came_from, nodes_expanded, finished=True)
+
+
+def distances_from(graph, source):
+    """
+    BFS without a goal: the number of steps from 'source' to EVERY tile it
+    can reach.  Returns a dictionary tile -> steps (the source itself is 0);
+    tiles that cannot be reached are simply missing.
+
+    Because our graph's edges go both ways, this is also the distance from
+    every tile TO the source.  So one run from the exit answers "how far is
+    the exit from anywhere?" for the whole map at once.  The Trap Detector
+    uses this.  O(V + E).
+    """
+    if source not in graph:
+        return {}
+    distance = {source: 0}
+    frontier = Queue([source])
+    while frontier:
+        current = frontier.dequeue()
+        for neighbour in graph.neighbours(current):
+            if neighbour not in distance:
+                distance[neighbour] = distance[current] + 1
+                frontier.enqueue(neighbour)
+    return distance
 
 
 def find_path(vault, start, goal, through_locked_doors=False):

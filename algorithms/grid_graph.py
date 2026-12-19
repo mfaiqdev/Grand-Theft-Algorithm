@@ -46,17 +46,21 @@ class GridGraph:
     millisecond on our 28 x 16 level, so this is cheap.
     """
 
-    def __init__(self, vault, through_locked_doors=False, extra_cost=None):
+    def __init__(self, vault, through_locked_doors=False, extra_cost=None, open_doors=()):
         """
         vault                 environment.vault.Vault
-        through_locked_doors  treat locked doors as walkable (used when we
+        through_locked_doors  treat ALL locked doors as walkable (used when we
                               plan "as if we already had the key")
         extra_cost            optional function tile -> number, added to the
                               cost of stepping ONTO that tile (must be >= 0)
+        open_doors            positions of specific locked doors to treat as
+                              open (used by the Trap Detector: "what if the
+                              thief unlocks THIS door?")
         """
         self.width = vault.width
         self.height = vault.height
         self.through_locked_doors = through_locked_doors
+        self.open_doors = frozenset(open_doors)
         self._extra_cost = extra_cost
         self._adjacency = self._build_adjacency(vault)
 
@@ -67,7 +71,9 @@ class GridGraph:
         """Can a character stand on tile (x, y) in this graph?"""
         if vault.is_walkable(x, y):
             return True
-        return self.through_locked_doors and vault.is_locked_door(x, y)
+        if vault.is_locked_door(x, y):
+            return self.through_locked_doors or (x, y) in self.open_doors
+        return False
 
     def _build_adjacency(self, vault):
         """Visit every tile once and record its passable neighbours.  O(V)."""

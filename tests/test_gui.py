@@ -375,11 +375,7 @@ class TestAlgorithmRace(GuiTest):
 class TestDemoTool(GuiTest):
     def test_guard_demo_still_installs_and_draws(self):
         """tools/guard_pathfinding_demo.py patches the game; keep it working."""
-        from environment.game import Game
-        from environment.security import Guard
-        from gui.renderer import Renderer
         from tools import guard_pathfinding_demo as demo
-        saved = (Guard._chase_step, Renderer._draw_guards, Renderer.draw_view, Game.reset)
         try:
             demo.install(scenario=True)
             self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup())
@@ -388,7 +384,7 @@ class TestDemoTool(GuiTest):
             self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101))
             self.frames(3)
         finally:
-            Guard._chase_step, Renderer._draw_guards, Renderer.draw_view, Game.reset = saved
+            demo.uninstall()        # puts back everything, including the guards' patience
 
 
 if __name__ == "__main__":

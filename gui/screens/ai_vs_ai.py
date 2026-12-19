@@ -100,7 +100,7 @@ class AIvsAIScreen(ModeScreen):
         self._draw_security(surface, (872, 388, 392, 156))
         draw_sentinel(surface, (16, 556, 456, 154), self.run.log.entries)
         self.glass.draw(surface, (480, 556, 420, 154))
-        draw_trap_detector(surface, (908, 556, 356, 154))
+        draw_trap_detector(surface, (908, 556, 356, 154), self.run.game)
         self.draw_popup(surface)
 
     def _draw_episode(self, surface, rect):

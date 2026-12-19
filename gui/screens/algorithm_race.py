@@ -219,5 +219,5 @@ class AlgorithmRaceScreen(ModeScreen):
             panel.draw(surface)
         draw_sentinel(surface, (16, 580, 456, 132), self.sentinel_entries())
         self.glass.draw(surface, (480, 580, 420, 132))
-        draw_trap_detector(surface, (908, 580, 356, 132))
+        draw_trap_detector(surface, (908, 580, 356, 132), self.panels[3].run.game)
         self.draw_popup(surface)

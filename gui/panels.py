@@ -4,10 +4,12 @@ panels.py - The "extra tool" panels: Sentinel, GlassBrain and Trap Detector.
 They only SHOW things:
     Sentinel       messages from environment/event_log.py (real game events)
     GlassBrain     steps of the real A* generator in algorithms/astar.py
-    Trap Detector  a reserved place for the DFS component (not built yet)
+    Trap Detector  algorithms/trap_detector.py: which moves would make the
+                   heist impossible (DFS over plans, with backtracking)
 """
 
 from algorithms import astar
+from algorithms.trap_detector import GameTrapDetector
 from environment.event_log import KIND_GOOD, KIND_WARNING, KIND_DANGER, KIND_INFO
 from environment.mission import objective_target
 from environment.route_preview import planning_graph
@@ -37,9 +39,28 @@ def draw_sentinel(screen, rect, entries):
                   max_width=area.width - 44)
 
 
-def draw_trap_detector(screen, rect):
+# One shared detector: it builds each vault's distance maps only once.
+TRAPS = GameTrapDetector()
+
+
+def draw_trap_detector(screen, rect, game=None):
+    """Which moves would make the heist impossible, for the thief of 'game'."""
     area = draw_panel(screen, rect, "Trap Detector", "DFS", COLORS["orange"])
-    draw_placeholder(screen, area, detail="Dangerous / unsolvable choices will be explained here")
+    if game is None:
+        draw_placeholder(screen, area, detail="Dangerous / unsolvable choices will be explained here")
+        return
+    report = TRAPS.report(game.get_state())
+    for index, line in enumerate(report.lines):
+        if index == 0:
+            color = COLORS["green"] if report.winnable else COLORS["red"]
+        elif line.startswith("Avoid"):
+            color = COLORS["orange"]
+        else:
+            color = COLORS["muted"]
+        y = area.y + index * 18
+        if y + 16 > area.bottom + 4:
+            break
+        draw_text(screen, line, get_font(13), color, (area.x, y), max_width=area.width)
 
 
 class GlassBrain:

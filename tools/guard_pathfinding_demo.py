@@ -142,9 +142,22 @@ def add_label_to(original_draw, text):
 # ---------------------------------------------------------------------------
 # Start the game with the swaps in place
 # ---------------------------------------------------------------------------
+# Everything install() replaces, so uninstall() can put it all back.
+_ORIGINALS = {}
+_PATCHED = (
+    (Guard, "_chase_step"),
+    (Renderer, "_draw_guards"),
+    (Renderer, "draw_view"),
+    (Game, "reset"),
+    (security, "GUARD_GIVE_UP_TICKS"),      # a game SETTING, not just a method
+)
+
+
 def install(scenario=False, original=False, algorithm="bfs"):
     """Swap in the demo behaviour.  Returns the label shown on screen."""
     global SEARCH
+    for owner, name in _PATCHED:            # remember the real ones (only once)
+        _ORIGINALS.setdefault((owner, name), getattr(owner, name))
     SEARCH = BY_KEY[algorithm]
     if original:
         label = "Guards: built-in A* chasing"
@@ -160,6 +173,20 @@ def install(scenario=False, original=False, algorithm="bfs"):
 
     Renderer.draw_view = add_label_to(Renderer.draw_view, label)
     return label
+
+
+def uninstall():
+    """
+    Undo EVERYTHING install() changed, including the guards' patience
+    (security.GUARD_GIVE_UP_TICKS).  Tests that try the demo must call this
+    afterwards: otherwise later tests in the same run would play by the
+    demo's rules (for example, the ML tests would produce different data).
+    """
+    global SEARCH
+    for (owner, name), value in _ORIGINALS.items():
+        setattr(owner, name, value)
+    _ORIGINALS.clear()
+    SEARCH = BY_KEY["bfs"]
 
 
 def main():

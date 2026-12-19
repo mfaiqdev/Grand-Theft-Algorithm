@@ -98,6 +98,25 @@ class TestBFS(PathChecks, unittest.TestCase):
                      for step in bfs.search(graph, start, (26, 14)) if step.current]
         self.assertEqual(distances, sorted(distances))
 
+    # ---------------- distance map (BFS without a goal) ----------------
+    def test_distance_map_on_the_tiny_map(self):
+        graph = GridGraph(tiny_vault())
+        distance = bfs.distances_from(graph, (1, 1))
+        self.assertEqual(distance[(1, 1)], 0)
+        self.assertEqual(distance[(3, 3)], 4)
+        self.assertNotIn((2, 3), distance)                 # the locked door
+        self.assertEqual(len(distance), len(graph))        # every tile is connected
+
+    def test_distance_map_matches_the_oracle_everywhere(self):
+        vault = Vault()
+        graph = GridGraph(vault)
+        distance = bfs.distances_from(graph, vault.exit_pos)
+        for tile in graph.nodes:
+            self.assertEqual(distance.get(tile), reference_distance(graph, tile, vault.exit_pos))
+
+    def test_distance_map_from_a_wall_is_empty(self):
+        self.assertEqual(bfs.distances_from(GridGraph(tiny_vault()), (0, 0)), {})
+
     def test_run_search_reports_statistics(self):
         graph = GridGraph(Vault())
         result = run_search("BFS", bfs.search(graph, (2, 13), (2, 2)), graph)

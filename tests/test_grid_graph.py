@@ -60,6 +60,11 @@ class TestGridGraph(unittest.TestCase):
         self.assertEqual(len(graph), 8)
         self.assertIn((2, 3), graph.neighbours((1, 3)))
 
+    def test_one_specific_door_can_be_opened(self):
+        graph = GridGraph(tiny_vault(), open_doors=[(2, 3)])
+        self.assertIn((2, 3), graph)
+        self.assertEqual(GridGraph(tiny_vault(), open_doors=[(1, 1)]).edge_count(), 6)  # not a door: no change
+
     def test_neighbours_come_in_clockwise_order(self):
         graph = GridGraph(tiny_vault())
         # From (1, 1): up is a wall, right is (2, 1), down is (1, 2), left is a wall.

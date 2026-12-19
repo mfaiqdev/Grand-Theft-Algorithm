@@ -5,6 +5,7 @@ import unittest
 from ai.security_reward import (
     security_reward, REWARD_THIEF_CAUGHT, REWARD_THIEF_IN_SIGHT,
     PENALTY_LOOT_STOLEN, PENALTY_THIEF_ESCAPED, PENALTY_ACTION,
+    REWARD_THIEF_EXHAUSTED,
 )
 from environment.game import (
     Game, ACTION_WAIT, STATUS_CAUGHT, STATUS_WON, EVENT_LOOT_COLLECTED,
@@ -46,6 +47,19 @@ class TestSecurityReward(unittest.TestCase):
         game = Game(with_security=False)
         _, _, _, info = game.step(ACTION_WAIT, SECURITY_RAISE_ALERT)
         self.assertEqual(security_reward(game, info, SECURITY_RAISE_ALERT), PENALTY_ACTION)
+
+
+class TestRewardBalance(unittest.TestCase):
+    def test_delaying_the_thief_is_as_good_as_catching_him(self):
+        # either way the thief does not get out with the loot
+        self.assertEqual(REWARD_THIEF_EXHAUSTED, REWARD_THIEF_CAUGHT)
+
+    def test_escaping_is_worse_than_just_losing_some_loot(self):
+        self.assertLess(PENALTY_THIEF_ESCAPED, PENALTY_LOOT_STOLEN)
+
+    def test_every_good_ending_beats_every_bad_one(self):
+        self.assertGreater(min(REWARD_THIEF_CAUGHT, REWARD_THIEF_EXHAUSTED),
+                           max(PENALTY_THIEF_ESCAPED, PENALTY_LOOT_STOLEN))
 
 
 if __name__ == "__main__":

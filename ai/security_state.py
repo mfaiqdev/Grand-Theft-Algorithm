@@ -2,17 +2,17 @@
 security_state.py - What the Security AI can observe.
 
 The Q-learning table needs the situation as one small, fixed value, so we
-describe it with a tuple of four numbers:
+describe it with a tuple of six numbers:
 
-    (zone, alert, doors, loot_distance)
+    (zone, alert, doors, loot_distance, open_door, free_guard)
 
 Security does NOT know where the thief really is.  It only knows where the
 thief was last SEEN (game.last_known_pos).
 """
 
 from environment.game import ALERT_NAMES
-from environment.security import manhattan_distance
-from environment.vault import ITEM_GOLD, ITEM_GEM
+from environment.security import manhattan_distance, MODE_PATROL
+from environment.vault import ITEM_GOLD, ITEM_GEM, OPEN_DOOR
 
 # The map is split into four quarters
 ZONE_UNKNOWN = 0
@@ -24,6 +24,14 @@ LOOT_NEAR = 1
 LOOT_MEDIUM = 2
 LOOT_FAR = 3
 LOOT_NAMES = ["unknown", "near", "medium", "far"]
+
+# How far the nearest FREE guard (one that is only patrolling) is from the
+# last sighting.  Only a free guard can be sent.
+GUARD_NONE = 0        # no free guard, or the thief has not been seen
+GUARD_NEAR = 1
+GUARD_MEDIUM = 2
+GUARD_FAR = 3
+GUARD_NAMES = ["none", "near", "medium", "far"]
 
 NEAR_LIMIT = 5        # this many tiles or fewer counts as near
 MEDIUM_LIMIT = 12     # this many tiles or fewer counts as medium
@@ -57,6 +65,30 @@ def get_loot_distance(game):
     return LOOT_FAR
 
 
+def get_open_door(game):
+    """1 if a door the thief opened is still open (LOCK DOOR could close it)."""
+    for row in game.vault.grid:
+        if OPEN_DOOR in row:
+            return 1
+    return 0
+
+
+def get_free_guard(game):
+    """How far the nearest patrolling guard is from the last sighting."""
+    if game.last_known_pos is None:
+        return GUARD_NONE
+    free = [guard for guard in game.security.guards if guard.mode == MODE_PATROL]
+    if not free:
+        return GUARD_NONE
+    distance = min(manhattan_distance(guard.position, game.last_known_pos)
+                   for guard in free)
+    if distance <= NEAR_LIMIT:
+        return GUARD_NEAR
+    if distance <= MEDIUM_LIMIT:
+        return GUARD_MEDIUM
+    return GUARD_FAR
+
+
 def get_security_state(game):
     """The whole situation as one tuple, ready for the Q-table."""
     return (
@@ -64,12 +96,16 @@ def get_security_state(game):
         game.alert_level,
         len(game.vault.locked_door_positions()),  # doors still locked
         get_loot_distance(game),
+        get_open_door(game),                      # can a door be locked again?
+        get_free_guard(game),                     # can a guard be sent?
     )
 
 
 def describe_state(state):
     """The tuple in words, for printing."""
-    zone, alert, doors, loot_distance = state
+    zone, alert, doors, loot_distance, open_door, free_guard = state
     return (f"zone: {ZONE_NAMES[zone]}, alert: {ALERT_NAMES[alert]}, "
             f"locked doors: {doors}, "
-            f"loot: {LOOT_NAMES[loot_distance]}")
+            f"loot: {LOOT_NAMES[loot_distance]}, "
+            f"open door: {'yes' if open_door else 'no'}, "
+            f"free guard: {GUARD_NAMES[free_guard]}")

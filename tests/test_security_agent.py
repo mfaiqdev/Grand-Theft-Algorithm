@@ -11,8 +11,8 @@ from environment.game import (
     SECURITY_WAIT, SECURITY_RAISE_ALERT,
 )
 
-STATE = (1, 0, 2, 3)
-NEXT_STATE = (1, 2, 2, 3)
+STATE = (1, 0, 2, 3, 0, 1)
+NEXT_STATE = (1, 2, 2, 3, 1, 0)
 
 
 class SecurityAgentTests(unittest.TestCase):

@@ -6,6 +6,7 @@ from environment.game import (
     Game, ACTION_WAIT, ALERT_CALM, ALERT_SUSPICIOUS, ALERT_ALARM,
     SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
     SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD, SECURITY_ACTION_NAMES,
+    DOOR_LOCK_TICKS,
 )
 from environment.security import MODE_PATROL, MODE_CHASE
 
@@ -51,6 +52,29 @@ class TestLockDoorAction(unittest.TestCase):
         self.game.last_known_pos = None
         self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
         self.assertFalse(self.game.vault.is_locked_door(*self.door))
+
+    def test_the_lock_opens_again_after_a_while(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        for _ in range(DOOR_LOCK_TICKS - 2):
+            self.game.step(ACTION_WAIT)
+        self.assertTrue(self.game.vault.is_locked_door(*self.door))
+        self.game.step(ACTION_WAIT)
+        self.game.step(ACTION_WAIT)
+        self.assertFalse(self.game.vault.is_locked_door(*self.door))
+        self.assertNotIn(self.door, self.game.vault.locked_door_positions())
+        self.assertEqual(self.game.relocked_doors, {})
+
+    def test_the_thief_cannot_pass_while_the_door_is_locked(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.assertFalse(self.game.vault.is_walkable(*self.door))
+
+    def test_a_new_game_starts_with_no_relocked_doors(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.game.reset()
+        self.assertEqual(self.game.relocked_doors, {})
 
     def test_a_door_with_someone_in_it_is_not_locked(self):
         self.game.last_known_pos = self.far_tile

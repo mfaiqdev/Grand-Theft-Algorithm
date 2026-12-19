@@ -10,7 +10,7 @@ from ai.security_state import get_security_state, describe_state
 from environment.game import (
     Game, ACTION_WAIT, ALERT_NAMES, SECURITY_ACTION_NAMES, ALERT_ALARM,
     SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
-    SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD,
+    SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD, DOOR_LOCK_TICKS,
 )
 from environment.security import MODE_CHASE
 
@@ -77,6 +77,11 @@ def show_lock_and_send():
     game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
     print("  After", SECURITY_ACTION_NAMES[SECURITY_LOCK_DOOR] + ": locked doors:",
           len(game.vault.locked_door_positions()))
+
+    for _ in range(DOOR_LOCK_TICKS):
+        game.step(ACTION_WAIT)
+    print("  After", DOOR_LOCK_TICKS, "ticks: locked doors:",
+          len(game.vault.locked_door_positions()), "(the lock ran out)")
 
     guards = game.security.guards
     print("  Guards chasing before:", sum(g.mode == MODE_CHASE for g in guards))

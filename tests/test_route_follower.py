@@ -129,14 +129,16 @@ class TestForTheScreens(unittest.TestCase):
         self.assertEqual(lines[0], "Planner: Greedy")
         self.assertIn("Objective: Find the key", lines)
 
-    def test_race_has_three_classical_racers_and_an_empty_learning_slot(self):
+    def test_race_has_three_classical_racers_and_the_learning_thief(self):
         setup = MissionSetup()
         for name, algorithm in ((controllers.RACE_BFS, bfs), (controllers.RACE_ASTAR, astar),
                                 (controllers.RACE_GREEDY, greedy)):
             racer = controllers.create_race_controller(name, setup)
             self.assertIsInstance(racer, RouteFollower)
             self.assertIs(racer.algorithm, algorithm)
-        self.assertIsNone(controllers.create_race_controller(controllers.RACE_LEARNING, setup))
+        # the fourth racer is the trained Q-learning thief (ai/models/thief_goal_q_table.pkl)
+        self.assertIsInstance(controllers.create_race_controller(controllers.RACE_LEARNING, setup),
+                              controllers.LearnedThiefController)
 
     def test_classical_thief_with_guards_is_the_baseline(self):
         """With security on, the classical thief ignores guards, so it can be caught."""

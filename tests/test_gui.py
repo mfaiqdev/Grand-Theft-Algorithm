@@ -172,7 +172,8 @@ class TestSecurityChoicePerMode(GuiTest):
 
     def test_ai_vs_ai_header_names_the_missing_side(self):
         self.open_setup("AI vs AI")
-        self.click("Start")
+        with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief", return_value=None):
+            self.click("Start")           # the learning thief is not loaded
         screen = self.app.screen
         self.assertIn("Awaiting AI Integration", screen.matchup_text())
         screen.run.controller = OnlyForTests()
@@ -266,7 +267,8 @@ class TestHumanVsAI(GuiTest):
         self.app.handle_event(pygame.event.Event(pygame.WINDOWFOCUSLOST))
         self.assertTrue(screen.paused)
 
-    def test_full_flow_without_an_ai(self):
+    @mock.patch("gui.screens.human_vs_ai.create_thief_controller", new=lambda setup: None)
+    def test_full_flow_without_an_ai(self):      # no trained thief to play the AI turn
         screen = self.start()
         self.key(pygame.K_SPACE)
         self.finish(screen, STATUS_CAUGHT)
@@ -317,7 +319,8 @@ class TestHumanVsAI(GuiTest):
 
 class TestAIvsAI(GuiTest):
     def test_waits_for_agents(self):
-        self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+        with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief", return_value=None):
+            self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
         run_button = self.app.screen.buttons[0]
         self.assertEqual((run_button.label, run_button.enabled), ("Run Episode", False))
         self.frames(20)

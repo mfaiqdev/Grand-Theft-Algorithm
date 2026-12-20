@@ -1,15 +1,18 @@
 """
 mission_screen.py - Shared parts of the screens that show a running game:
-the header with buttons, the pause menu and the bottom row of tool panels.
+the header with buttons, the pause menu, the sounds of the game and the
+bottom row of tool panels.
 """
 
 import pygame
 
+from gui import hud
+from gui.audio import audio
 from gui.menu import ButtonMenu
 from gui.panels import GlassBrain
 from gui.screens.base import Screen, MODE_TITLES
-from gui.theme import COLORS, WINDOW_WIDTH, get_font, draw_text
-from gui.widgets import Button
+from gui.theme import COLORS, WINDOW_WIDTH, get_font, draw_text, mix_colors
+from gui.widgets import Button, ALERT_COLORS, draw_chip
 
 STEP_INTERVAL = 0.12          # seconds per game tick (Human vs AI; "Fast" in the AI screens)
 
@@ -23,6 +26,7 @@ class ModeScreen(Screen):
 
     keyboard_menu = False     # the arrow keys are used for playing
     mode = None
+    music = "heist"
     pause_message = "Simulation paused."
 
     def __init__(self, app, setup):
@@ -48,6 +52,19 @@ class ModeScreen(Screen):
         self.speed = (self.speed + step) % len(SPEED_LEVELS)
         self.step_timer = 0.0
         self._make_buttons()
+        self.sync_renderers()
+
+    def sync_renderers(self, interval=None):
+        """Tell the maps how long a game tick lasts, so walking looks continuous."""
+        for renderer in self.renderers():
+            renderer.tick_seconds = interval or self.step_interval
+
+    # -- sound ---------------------------------------------------------------
+    def follow_alert(self, games):
+        """The music grows tense with the highest alert level on screen."""
+        if self.app.screen is self:
+            running = [game.alert_level for game in games if not game.is_over()]
+            audio.set_tension(max(running, default=0))      # a finished mission is quiet again
 
     # -- header ------------------------------------------------------------
     def header_buttons(self, extra=()):
@@ -57,36 +74,46 @@ class ModeScreen(Screen):
         buttons = []
         right = WINDOW_WIDTH - 16
         for label, action, enabled in reversed(specs):
-            width = max(84, get_font(14, True).size(label)[0] + 24)
+            width = max(78, get_font(13, True).size(label)[0] + 26)
             buttons.append(Button(label, action, (right - width, 12, width, 32),
-                                  enabled=enabled, font_size=14))
-            right -= width + 8
+                                  enabled=enabled, font_size=13))
+            right -= width + 6
         return buttons[::-1]
 
-    def draw_header(self, surface, subtitle):
-        surface.fill(COLORS["background"])
-        pygame.draw.rect(surface, COLORS["panel"], (0, 0, WINDOW_WIDTH, 56))
-        pygame.draw.line(surface, COLORS["border"], (0, 55), (WINDOW_WIDTH, 55))
-        title = draw_text(surface, MODE_TITLES[self.mode], get_font(22, True),
-                          COLORS["text"], (16, 14))
-        room = self.buttons[0].rect.x - title.right - 28 if self.buttons else None
-        draw_text(surface, self.setup.vault_name() + "  |  " + subtitle, get_font(14),
-                  COLORS["accent"], (title.right + 16, 20), max_width=room)
+    def draw_header(self, surface, subtitle, alert_level=0):
+        surface.blit(hud.hud_background(), (0, 0))
+        pygame.draw.rect(surface, (10, 14, 25), (0, 0, WINDOW_WIDTH, 56))
+        line = COLORS["border"] if alert_level == 0 else ALERT_COLORS[alert_level]
+        pygame.draw.line(surface, line, (0, 55), (WINDOW_WIDTH, 55))
+        pygame.draw.rect(surface, COLORS["accent"], (0, 0, 5, 55))
+        title = draw_text(surface, MODE_TITLES[self.mode].upper(), get_font(36, False, "display"),
+                          COLORS["text"], (20, 9))
+        draw_chip(surface, self.setup.vault_name().upper(), (title.right + 14, 8),
+                  COLORS["accent"], size=11)
+        room = self.buttons[0].rect.x - title.right - 30 if self.buttons else None
+        draw_text(surface, subtitle, get_font(13), COLORS["muted"], (title.right + 15, 33),
+                  max_width=room)
 
     # -- pause ---------------------------------------------------------------
     def pause(self):
         if self.popup is not None:
             return
         self.paused = True
+        audio.set_ducked(True)
         self.popup = ButtonMenu(
             "PAUSED",
             [("Resume", "resume"), ("Restart Mission", "restart"), ("How to Play", "help"),
-             ("Change Setup", "setup"), ("Main Menu", "menu")],
-            subtitle=self.pause_message)
+             ("Settings", "settings"), ("Change Setup", "setup"), ("Main Menu", "menu")],
+            subtitle=self.pause_message, title_color=COLORS["accent"], stamp="MISSION ON HOLD")
 
     def resume(self):
         self.paused = False
         self.popup = None
+        audio.set_ducked(False)
+
+    def on_enter(self):
+        """Called when this screen is shown (again), e.g. back from How to Play."""
+        audio.set_ducked(self.paused)
 
     # -- input ---------------------------------------------------------------
     def handle_event(self, event):
@@ -134,6 +161,7 @@ class ModeScreen(Screen):
         elif action == "resume":
             self.resume()
         elif action == "restart":
+            audio.set_ducked(False)
             self.restart()
         elif action == "speed":
             self.change_speed()
@@ -143,6 +171,8 @@ class ModeScreen(Screen):
             self.app.show_main_menu()
         elif action == "help":
             self.app.show_help(self)
+        elif action == "settings":
+            self.app.show_settings(self)
 
     # -- to be filled in by each mode ------------------------------------
     def restart(self):
@@ -158,6 +188,7 @@ class ModeScreen(Screen):
             self.on_glass_brain_closed()
         else:
             self.start_glass_brain()
+        audio.play("ui_toggle")
 
     def start_glass_brain(self):
         pass
@@ -168,6 +199,17 @@ class ModeScreen(Screen):
     def draw_popup(self, surface):
         if self.popup is not None and self.popup_ready():
             self.popup.draw(surface)
+
+    def draw_map_frame(self, surface, rect, color=None):
+        """Viewfinder corners around a map."""
+        color = color or mix_colors(COLORS["border"], COLORS["accent"], 0.6)
+        outer = pygame.Rect(rect).inflate(10, 10)
+        length = 16
+        for corner, dx, dy in ((outer.topleft, 1, 1), (outer.topright, -1, 1),
+                               (outer.bottomleft, 1, -1), (outer.bottomright, -1, -1)):
+            x, y = corner[0] - (dx < 0), corner[1] - (dy < 0)
+            pygame.draw.lines(surface, color, False,
+                              [(x + dx * length, y), (x, y), (x, y + dy * length)], 2)
 
     def show_search_on(self, renderer):
         """Copy what the GlassBrain has explored onto a map."""

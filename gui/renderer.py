@@ -588,6 +588,14 @@ class Renderer:
         if text:
             self.floaters.append([text, color, tile[0], tile[1], 0.0])
 
+    def announce(self, text, color, tile=None):
+        """Show a message a screen wants on the map (e.g. security locked a door)."""
+        self._toast(text, color)
+        if tile is not None:
+            self._pulse(tile, color)
+            self.bursts.append([tile[0], tile[1], color, 0.0])
+            self.shake.add(0.3)
+
     def _flash(self, color):
         self.flash_color = color
         self.flash_alpha = 120.0
@@ -942,7 +950,7 @@ class Renderer:
             picture = sprites.camera(angle, alarm or seeing)
             surface.blit(picture, picture.get_rect(center=(cx, cy)))
             lens = (cx + math.cos(angle) * 14, cy + math.sin(angle) * 14)
-            fx.add_glow(surface, lens, 7, COLORS["red"] if (alarm or seeing) else COLORS["accent"], 110)
+            fx.add_glow(surface, lens, 12, COLORS["red"] if (alarm or seeing) else COLORS["accent"], 170)
             if blink:
                 surface.fill(COLORS["red"], (cx - 9, cy - 9, 3, 3))
 
@@ -966,8 +974,8 @@ class Renderer:
             self._blit_character(surface, sprites.guard(facing, self._frame(name), chasing), cx, cy)
             torch = (cx + facing[0] * 19, cy + facing[1] * 16 + 2)
             tone = self.light_tones[name]
-            fx.add_glow(surface, torch, 7,
-                        mix_colors(GUARD_LIGHT_COLOR, DANGER_LIGHT_COLOR, tone), 90)
+            fx.add_glow(surface, torch, 14,
+                        mix_colors(GUARD_LIGHT_COLOR, DANGER_LIGHT_COLOR, tone), 150)
 
     def _draw_thief(self, surface):
         vx, vy = self.visual_positions["thief"]
@@ -1030,16 +1038,15 @@ class Renderer:
             return
         color = COLORS["red"] if level == ALERT_ALARM else COLORS["orange"]
         beat = 0.5 + 0.5 * math.sin(self.time * (10 if level == ALERT_ALARM else 4))
-        fx.blit_vignette(screen, rect.topleft, rect.size, color,
-                         36 + 60 * beat if level == ALERT_ALARM else 40 * beat)
+        fx.edge_glow(screen, rect, color, 70 + 90 * beat if level == ALERT_ALARM else 70 * beat,
+                     max(16, int(56 * self._view_scale)))
         pygame.draw.rect(screen, mix_colors((60, 30, 30), color, 0.5 + 0.5 * beat),
                          rect.inflate(4, 4), 2)
 
     def _draw_flash(self, surface):
         if self.flash_alpha <= 0:
             return
-        fx.blit_vignette(surface, (0, 0), surface.get_size(), self.flash_color,
-                         self.flash_alpha * 1.6)
+        fx.edge_glow(surface, surface.get_rect(), self.flash_color, self.flash_alpha * 2.0, 110)
 
     def _draw_toasts(self, screen, rect):
         font = get_font(16, True)

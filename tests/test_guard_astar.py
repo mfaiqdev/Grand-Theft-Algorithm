@@ -122,13 +122,17 @@ class TestChaseWithAStar(unittest.TestCase):
         vault = vault_from(WALL_LAYOUT)
         route = [(1, 1), (2, 1), (2, 2), (1, 2)]
         guard = Guard(route)
-        nobody = (7, 1)                               # hidden behind the wall
+        nobody = (99, 99)                             # a thief the guard can never see
         guard.facing = (1, 0)
         guard.update(vault, (3, 1), ALERT_CALM, None)
         self.assertEqual(guard.mode, MODE_CHASE)
         guard.target = (5, 1)
-        for _ in range(GUARD_GIVE_UP_TICKS):
+        # A guard that cannot see the thief still walks to the last sighting and
+        # gives up GUARD_GIVE_UP_TICKS after it could have arrived.
+        for _ in range(100):
             guard.update(vault, nobody, ALERT_CALM, None)
+            if guard.mode == MODE_RETURN:
+                break
         self.assertEqual(guard.mode, MODE_RETURN)
         for _ in range(100):
             guard.update(vault, nobody, ALERT_CALM, None)

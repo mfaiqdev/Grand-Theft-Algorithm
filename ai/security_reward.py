@@ -16,9 +16,9 @@ from environment.game import (
 )
 
 REWARD_THIEF_CAUGHT = 100.0
-REWARD_THIEF_EXHAUSTED = 50.0     # the thief ran out of energy: security delayed it enough
+REWARD_THIEF_EXHAUSTED = 100.0    # the thief ran out of energy: he never escaped, same as caught
 REWARD_THIEF_IN_SIGHT = 1.0       # per tick, while a guard or camera sees the thief
-PENALTY_LOOT_STOLEN = -50.0
+PENALTY_LOOT_STOLEN = -10.0       # small: the thief needs loot to escape, so escaping is what really hurts
 PENALTY_THIEF_ESCAPED = -100.0
 PENALTY_ACTION = -0.2             # raising or lowering the alert is not free
 

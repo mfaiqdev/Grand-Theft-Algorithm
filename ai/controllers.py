@@ -4,6 +4,7 @@ from pathlib import Path
 from ai.thief_goal_agent import ThiefGoalAgent
 from algorithms import astar, bfs, greedy
 from algorithms.route_follower import RouteFollower
+from ai.security_controller import load_security_controller
 
 try:
     from ai.security_controller import load_security_controller

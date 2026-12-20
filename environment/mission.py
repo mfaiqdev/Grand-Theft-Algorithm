@@ -13,7 +13,7 @@ from environment.game import (
 )
 
 SECURITY_SCRIPTED = "scripted"       # the guards' built-in rules
-SECURITY_LEARNING = "learning"       # the Security AI (not built yet)
+SECURITY_LEARNING = "learning"       # the trained Security AI
 
 
 class MissionSetup:

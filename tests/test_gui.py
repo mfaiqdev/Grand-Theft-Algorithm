@@ -133,14 +133,14 @@ class TestSetupScreen(GuiTest):
         self.click("Start")
         self.assertEqual(self.app.screen.run.game.vault.seed, 20)
 
-    def test_demo_random_and_disabled_learning_security(self):
+    def test_demo_random_and_learning_security_choice(self):
         self.click("Human vs AI")
         self.click("Random")
         self.assertIsNotNone(self.app.screen.current_setup().seed)
         self.click("Demo vault")
         self.assertIsNone(self.app.screen.current_setup().seed)
         learning = [b for b in self.app.screen.buttons if b.action == "learning"][0]
-        self.assertFalse(learning.enabled)
+        self.assertTrue(learning.enabled)         # the trained Security AI is saved
         self.click("Seeded vault")
         self.assertIsNotNone(self.app.screen.current_setup().seed)
 
@@ -170,13 +170,54 @@ class TestSecurityChoicePerMode(GuiTest):
             self.assertIn("Scripted security", self.labels())
             self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
 
+    def test_learning_security_can_be_chosen_in_the_other_modes(self):
+        for mode in ("Human vs AI", "Algorithm Race"):
+            screen = self.open_setup(mode)
+            self.click("Learning security")
+            self.assertEqual(screen.current_setup().security, SECURITY_LEARNING)
+            self.click("Scripted security")
+            self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+
+    def test_learning_security_is_unavailable_without_a_saved_model(self):
+        with mock.patch("gui.screens.setup.create_security_controller", return_value=None):
+            screen = self.open_setup("Human vs AI")
+            learning = [b for b in screen.buttons if b.action == "learning"][0]
+            self.assertFalse(learning.enabled)
+            self.assertIn("not yet available", learning.label)
+
+    def test_chosen_learning_security_plays_in_both_human_vs_ai_turns(self):
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101, SECURITY_LEARNING))
+        screen = self.app.screen
+        self.assertIsNotNone(screen.run.security_controller)        # the human's turn
+        screen.start_ai_turn()
+        self.assertIsNotNone(screen.run.security_controller)        # the AI's turn: same security
+
+    def test_scripted_choice_leaves_the_guards_on_their_own_rules(self):
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101, SECURITY_SCRIPTED))
+        self.assertIsNone(self.app.screen.run.security_controller)
+
+    def test_every_racer_faces_the_same_learning_security(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101, SECURITY_LEARNING))
+        for panel in self.app.screen.panels:
+            self.assertIsNotNone(panel.run.security_controller)
+
     def test_ai_vs_ai_header_names_the_missing_side(self):
         self.open_setup("AI vs AI")
-        self.click("Start")
+        with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief", return_value=None):
+            self.click("Start")           # the learning thief is not loaded
         screen = self.app.screen
         self.assertIn("Awaiting AI Integration", screen.matchup_text())
         screen.run.controller = OnlyForTests()
+        screen.security_controller = None         # the trained Security AI is not loaded
         self.assertIn("built-in rules", screen.matchup_text())
+
+    def test_ai_vs_ai_header_is_plain_when_both_sides_are_connected(self):
+        self.open_setup("AI vs AI")
+        self.click("Start")
+        screen = self.app.screen
+        screen.run.controller = OnlyForTests()
+        self.assertIsNotNone(screen.security_controller)   # the saved Security AI
+        self.assertNotIn("built-in rules", screen.matchup_text())
 
     def test_only_the_human_mode_talks_to_a_player_when_paused(self):
         for mode, expected in (("Human vs AI", "The facility waits for you."),
@@ -257,7 +298,8 @@ class TestHumanVsAI(GuiTest):
         self.app.handle_event(pygame.event.Event(pygame.WINDOWFOCUSLOST))
         self.assertTrue(screen.paused)
 
-    def test_full_flow_without_an_ai(self):
+    @mock.patch("gui.screens.human_vs_ai.create_thief_controller", new=lambda setup: None)
+    def test_full_flow_without_an_ai(self):      # no trained thief to play the AI turn
         screen = self.start()
         self.key(pygame.K_SPACE)
         self.finish(screen, STATUS_CAUGHT)
@@ -308,7 +350,8 @@ class TestHumanVsAI(GuiTest):
 
 class TestAIvsAI(GuiTest):
     def test_waits_for_agents(self):
-        self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+        with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief", return_value=None):
+            self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
         run_button = self.app.screen.buttons[0]
         self.assertEqual((run_button.label, run_button.enabled), ("Run Episode", False))
         self.frames(20)
@@ -325,6 +368,44 @@ class TestAIvsAI(GuiTest):
             tick = self.app.screen.run.game.tick
             self.frames(5, 0.1)
             self.assertEqual(self.app.screen.run.game.tick, tick)
+
+
+class TestWatchingSpeed(GuiTest):
+    """The two screens where the AIs play alone can be slowed down to watch."""
+
+    def test_ai_vs_ai_starts_slower_than_the_old_speed_and_can_be_changed(self):
+        from gui.screens.mission_screen import SPEED_LEVELS, STEP_INTERVAL
+        self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+        screen = self.app.screen
+        self.assertGreater(screen.step_interval, STEP_INTERVAL)      # slower than before
+        self.assertIn("Speed: Normal", [b.label for b in screen.buttons])
+        seen = []
+        for _ in SPEED_LEVELS:
+            self.click("Speed: " + SPEED_LEVELS[screen.speed][0])
+            seen.append(screen.step_interval)
+        self.assertEqual(len(set(seen)), len(SPEED_LEVELS))
+        self.assertEqual(screen.speed, 1)                              # back to Normal
+
+    def test_slow_speed_really_takes_fewer_steps(self):
+        from gui.screens.mission_screen import SPEED_LEVELS
+        ticks = {}
+        for index in (0, len(SPEED_LEVELS) - 1):                       # Slow and Fast
+            with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief",
+                            return_value=OnlyForTests()):
+                self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+            screen = self.app.screen
+            screen.speed = index
+            screen._make_buttons()
+            self.click("Run Episode")
+            self.frames(40, 0.1)
+            ticks[index] = screen.run.game.tick
+        self.assertLess(ticks[0], ticks[len(SPEED_LEVELS) - 1])
+
+    def test_the_race_has_the_speed_button_but_human_vs_ai_keeps_its_pace(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101))
+        self.assertIn("Speed: Normal", [b.label for b in self.app.screen.buttons])
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101))
+        self.assertFalse([b for b in self.app.screen.buttons if b.label.startswith("Speed")])
 
 
 class TestAlgorithmRace(GuiTest):

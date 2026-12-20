@@ -11,9 +11,10 @@ from environment.event_log import EventLog
 
 
 class MissionRun:
-    def __init__(self, setup, controller=None):
+    def __init__(self, setup, controller=None, security_controller=None):
         self.setup = setup
         self.controller = controller           # None = a human, or nobody yet
+        self.security_controller = security_controller   # None = built-in guards only
         self.game = Game(seed=setup.seed)
         self.recorder = MissionRecorder(self.game)
         self.log = EventLog(self.game)
@@ -27,7 +28,10 @@ class MissionRun:
         """Do one action and remember what happened.  Returns the events."""
         if self.over:
             return []
-        _state, reward, _done, info = self.game.step(action)
+        security_action = None
+        if self.security_controller is not None:
+            security_action = self.security_controller.choose_action(self.game)
+        _state, reward, _done, info = self.game.step(action, security_action)
         self.last_reward = reward
         self.recorder.record(info)
         self.log.update(info)

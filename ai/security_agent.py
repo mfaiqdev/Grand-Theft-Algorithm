@@ -5,7 +5,7 @@ The agent is a thin wrapper around Sarah's QLearningTable (ai/q_learning.py,
 used as it is, not changed).
 
     state   ->  from ai/security_state.py     (zone, alert, doors, loot)
-    actions ->  WAIT, RAISE ALERT, LOWER ALERT (from environment/game.py)
+    actions ->  WAIT, RAISE/LOWER ALERT, LOCK DOOR, SEND GUARD (environment/game.py)
     reward  ->  from ai/security_reward.py
 
 Every game step the agent does two things:
@@ -16,9 +16,11 @@ Every game step the agent does two things:
 from ai.q_learning import QLearningTable
 from environment.game import (
     SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
+    SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD,
 )
 
-SECURITY_ACTIONS = [SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT]
+SECURITY_ACTIONS = [SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
+                    SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD]
 
 
 class SecurityAgent:

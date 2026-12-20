@@ -1,11 +1,12 @@
 """
-ai package - PLACEHOLDER (not implemented yet).
+ai package - the learning agents.
 
-This is where the learning agents will live:
-    q_learning.py      the shared tabular Q-learning code
-    thief_agent.py     Thief AI
-    security_agent.py  Security AI
-    training.py        training and evaluation loops
+    q_learning.py      tabular Q-learning table
+    thief_agent.py     Thief AI (state key + choose / learn)
+    train_thief.py     training and evaluation of the thief
+    controllers.py     where agents are plugged into the game screens
+    security_agent.py  Security AI   (placeholder)
+    training.py        shared training loop   (placeholder)
 
 Agents talk to the game only through environment.game.Game:
     state = game.reset()

@@ -13,9 +13,12 @@ This file never draws anything and never reads the keyboard.
 
 from environment.vault import (
     Vault, ITEM_KEY, ITEM_GOLD, ITEM_GEM, ITEM_ENERGY, LOOT_VALUES,
+    LOCKED_DOOR, OPEN_DOOR,
 )
 from environment.player import Thief
-from environment.security import SecuritySystem
+from environment.security import (
+    SecuritySystem, MODE_PATROL, MODE_CHASE, manhattan_distance,
+)
 
 # ---------------------------------------------------------------------------
 # Actions the thief can take
@@ -36,12 +39,27 @@ ACTION_VECTORS = {
 }
 
 # ---------------------------------------------------------------------------
+# Security actions
+# ---------------------------------------------------------------------------
+SECURITY_WAIT = 0
+SECURITY_RAISE_ALERT = 1
+SECURITY_LOWER_ALERT = 2
+SECURITY_LOCK_DOOR = 3
+SECURITY_SEND_GUARD = 4
+SECURITY_ACTION_NAMES = ["WAIT", "RAISE ALERT", "LOWER ALERT",
+                         "LOCK DOOR", "SEND GUARD"]
+
+# ---------------------------------------------------------------------------
 # Game status
 # ---------------------------------------------------------------------------
 STATUS_PLAYING = "playing"
 STATUS_WON = "won"
 STATUS_CAUGHT = "caught"
 STATUS_EXHAUSTED = "exhausted"
+STATUS_TIMEOUT = "timeout"       # a training / simulation step limit was reached
+
+# Safety cutoff for games played by a computer (training and simulation)
+MAX_EPISODE_STEPS = 5000
 
 # Alert levels
 ALERT_CALM = 0
@@ -60,6 +78,8 @@ REQUIRED_LOOT = 1                # loot items needed before the exit works
 
 ALARM_HOLD_TICKS = 40            # how long ALARM lasts after the thief is last seen
 SUSPICIOUS_HOLD_TICKS = 30       # how long SUSPICIOUS lasts
+DOOR_LOCK_TICKS = 20             # how long a door locked by security stays locked
+DOOR_COOLDOWN_TICKS = 40         # after it reopens, security cannot lock that door again for this long
 
 # Rewards (not used by the GUI; they are for future AI training)
 REWARD_STEP = -0.1
@@ -86,22 +106,32 @@ EVENT_NEED_LOOT = "need_loot"
 EVENT_ESCAPED = "escaped"
 EVENT_CAUGHT = "caught"
 EVENT_EXHAUSTED = "exhausted"
+EVENT_TIMEOUT = "timeout"
 
 
 class Game:
     """One heist. Create it, then call step() again and again."""
 
-    def __init__(self, with_security=True):
+    def __init__(self, with_security=True, seed=None):
         # with_security=False gives an empty facility (handy for unit tests)
+        # seed=None plays the fixed demo vault; a number plays a generated one
         self.with_security = with_security
+        self.seed = seed
         self.reset()
 
     # ------------------------------------------------------------------
     # Starting over
     # ------------------------------------------------------------------
-    def reset(self):
-        """Build a fresh level and return the starting state."""
-        self.vault = Vault()
+    def reset(self, seed=None):
+        """
+        Build a fresh level and return the starting state.
+
+        reset()          the same vault as before
+        reset(seed=202)  switch to the generated vault with seed 202
+        """
+        if seed is not None:
+            self.seed = seed
+        self.vault = Vault(seed=self.seed)
         self.thief = Thief(*self.vault.start)
         self.security = SecuritySystem(self.vault, enabled=self.with_security)
 
@@ -110,11 +140,14 @@ class Game:
         self.alert_level = ALERT_CALM
         self.alert_timer = 0
         self.last_known_pos = None       # where the thief was last spotted
+        self.relocked_doors = {}         # door -> ticks left until it opens again
+        self.door_cooldowns = {}         # door -> ticks left until security may lock it again
         self.events = []                 # events from the most recent step
         self.total_reward = 0.0
 
         self._seen_by_camera_before = False
         self._seen_by_guard_before = False
+        self.seen_now = False            # is the thief seen on this tick?
         return self.get_state()
 
     # ------------------------------------------------------------------
@@ -123,6 +156,7 @@ class Game:
     def get_state(self):
         """Return everything an agent could want to know, as plain data."""
         return {
+            "seed": self.vault.seed,
             "tick": self.tick,
             "status": self.status,
             "alert_level": self.alert_level,
@@ -154,12 +188,25 @@ class Game:
     def is_over(self):
         return self.status != STATUS_PLAYING
 
+    def mark_timeout(self):
+        """
+        End a game that is still running because a step limit was reached.
+        Training loops call this so the episode is counted as "timeout"
+        instead of being left as "playing".  A finished game is not changed.
+        """
+        if not self.is_over():
+            self.status = STATUS_TIMEOUT
+            self.events = [EVENT_TIMEOUT]
+
     # ------------------------------------------------------------------
     # Doing one step
     # ------------------------------------------------------------------
-    def step(self, action):
+    def step(self, action, security_action=None):
         """
         Advance the game by one tick.
+
+        action           the thief's move
+        security_action  the security side's choice (None means do nothing)
 
         Returns (state, reward, done, info)
             state  - dictionary from get_state()
@@ -179,6 +226,8 @@ class Game:
         if self.status == STATUS_PLAYING:
             reward += self._check_exhausted()
         if self.status == STATUS_PLAYING:
+            self._count_down_relocked_doors()
+            self._apply_security_action(security_action)
             reward += self._update_security()
         if self.status == STATUS_PLAYING:
             reward += self._check_caught()
@@ -227,6 +276,7 @@ class Game:
         self.thief.spend_energy(WAIT_ENERGY_COST)
         if self.thief.has_key:
             self.vault.unlock_door(door_x, door_y)
+            self.relocked_doors.pop((door_x, door_y), None)
             self.thief.has_key = False          # the key is used up
             self.events.append(EVENT_DOOR_UNLOCKED)
             return REWARD_UNLOCK
@@ -295,9 +345,94 @@ class Game:
             reward += REWARD_SPOTTED
         self._seen_by_camera_before = seen_by_camera
         self._seen_by_guard_before = seen_by_guard
+        self.seen_now = seen_by_camera or seen_by_guard
 
         self._update_alert(seen_by_camera or seen_by_guard)
         return reward
+
+    def _apply_security_action(self, security_action):
+        """Carry out the security side's choice.  None or WAIT does nothing."""
+        if security_action == SECURITY_RAISE_ALERT and self.alert_level < ALERT_ALARM:
+            self.alert_level += 1
+            if self.alert_level == ALERT_ALARM:
+                self.alert_timer = ALARM_HOLD_TICKS
+            else:
+                self.alert_timer = SUSPICIOUS_HOLD_TICKS
+        elif security_action == SECURITY_LOWER_ALERT and self.alert_level > ALERT_CALM:
+            self.alert_level -= 1
+            self.alert_timer = SUSPICIOUS_HOLD_TICKS
+            if self.alert_level == ALERT_CALM:
+                self.last_known_pos = None
+        elif security_action == SECURITY_LOCK_DOOR:
+            self._lock_a_door()
+        elif security_action == SECURITY_SEND_GUARD:
+            self._send_a_guard()
+
+    def _lock_a_door(self):
+        """
+        Lock again a door the thief opened, the one closest to where the
+        thief was last seen.  The lock only lasts DOOR_LOCK_TICKS ticks (there
+        is only one key, so a permanent lock could never be opened again).
+        Does nothing if the thief has not been seen, no door is open, or
+        someone is standing in the doorway.  A door that has just reopened is
+        left alone for DOOR_COOLDOWN_TICKS, so a door cannot blink open and shut.
+        """
+        if self.last_known_pos is None:
+            return
+        busy_tiles = [self.thief.position]
+        busy_tiles += [guard.position for guard in self.security.guards]
+        open_doors = [
+            (x, y)
+            for y, row in enumerate(self.vault.grid)
+            for x, tile in enumerate(row)
+            if tile == OPEN_DOOR and (x, y) not in busy_tiles
+            and (x, y) not in self.door_cooldowns
+        ]
+        if not open_doors:
+            return
+        x, y = min(open_doors,
+                   key=lambda door: manhattan_distance(door, self.last_known_pos))
+        self.vault.grid[y][x] = LOCKED_DOOR
+        self.vault.locked_doors.add((x, y))
+        self.relocked_doors[(x, y)] = DOOR_LOCK_TICKS
+        self.security.refresh_views(self.vault)
+
+    def can_lock_a_door(self):
+        """True if some open door is not cooling down after being locked and reopened."""
+        return any(tile == OPEN_DOOR and (x, y) not in self.door_cooldowns
+                   for y, row in enumerate(self.vault.grid)
+                   for x, tile in enumerate(row))
+
+    def _count_down_relocked_doors(self):
+        """Every tick, doors locked by security get closer to opening again."""
+        for door in list(self.door_cooldowns):
+            self.door_cooldowns[door] -= 1
+            if self.door_cooldowns[door] <= 0:
+                del self.door_cooldowns[door]
+        for door in list(self.relocked_doors):
+            self.relocked_doors[door] -= 1
+            if self.relocked_doors[door] <= 0:
+                del self.relocked_doors[door]
+                self.door_cooldowns[door] = DOOR_COOLDOWN_TICKS
+                self.vault.unlock_door(*door)
+                self.security.refresh_views(self.vault)
+
+    def _send_a_guard(self):
+        """
+        Send the closest patrolling guard to where the thief was last seen.
+        The guard walks there with A* (Guard._chase_step uses
+        algorithms/astar.py).  Does nothing if the thief has not been seen or
+        every guard is already busy.
+        """
+        if self.last_known_pos is None:
+            return
+        free_guards = [guard for guard in self.security.guards
+                       if guard.mode == MODE_PATROL]
+        if not free_guards:
+            return
+        guard = min(free_guards, key=lambda g: manhattan_distance(
+            g.position, self.last_known_pos))
+        guard.send_to(self.last_known_pos)
 
     def _update_alert(self, thief_is_seen):
         """

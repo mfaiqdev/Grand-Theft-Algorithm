@@ -1,8 +1,11 @@
 """
-gui package - everything the player sees and clicks.
+gui package - everything the player sees (Pygame).
 
-    renderer.py  draws the map, characters and HUD (and holds the colour theme)
-    menu.py      menus, pause / win / lose screens, "How to play"
-
-The GUI only DISPLAYS the game. Rules live in the environment package.
+    app.py        switches between screens and runs the main loop
+    screens/      one file per screen
+    renderer.py   draws a vault with its guards, cameras and thief
+    panels.py     Sentinel, GlassBrain and Trap Detector panels
+    menu.py       pause and mission-end pop-ups
+    widgets.py    buttons, panels, bars
+    theme.py      window size, colours, fonts
 """

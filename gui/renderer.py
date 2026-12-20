@@ -1,17 +1,13 @@
 """
-renderer.py - Everything that is DRAWN while playing.
+renderer.py - Draws ONE game world (the map and everything on it).
 
-The renderer only reads the game; it never changes game rules.  It also
-holds the colour palette and fonts so every screen looks consistent.
+The renderer only reads the game; it never changes game rules.  The map is
+first drawn full size, then scaled into whatever rectangle a screen asks for,
+so the same code draws a large map or one of the four small race maps:
 
-Layout of the window:
-    +-------------------------------------------+
-    |  HUD bar (HUD_HEIGHT pixels)              |
-    +-------------------------------------------+
-    |                                           |
-    |  Map (TILE_SIZE pixels per tile)          |
-    |                                           |
-    +-------------------------------------------+
+    renderer = Renderer(game)
+    renderer.update(dt)                      # animations, once per frame
+    renderer.draw_view(screen, some_rect)    # draw it there
 """
 
 import math
@@ -23,50 +19,25 @@ from environment.vault import (
     DOOR, LOCKED_DOOR, OPEN_DOOR,
     ITEM_KEY, ITEM_GOLD, ITEM_GEM, ITEM_ENERGY,
 )
-from environment.player import MAX_ENERGY
 from environment.game import (
-    ALERT_NAMES, ALERT_CALM, ALERT_ALARM, REQUIRED_LOOT,
+    ALERT_CALM, ALERT_ALARM, REQUIRED_LOOT,
     EVENT_KEY_COLLECTED, EVENT_DOOR_UNLOCKED, EVENT_DOOR_LOCKED,
     EVENT_LOOT_COLLECTED, EVENT_ENERGY_COLLECTED, EVENT_ENTERED_RESTRICTED,
     EVENT_SPOTTED_BY_CAMERA, EVENT_SPOTTED_BY_GUARD, EVENT_NEED_LOOT,
-    EVENT_ESCAPED, EVENT_CAUGHT, EVENT_EXHAUSTED,
+    EVENT_ESCAPED, EVENT_CAUGHT, EVENT_EXHAUSTED, EVENT_TIMEOUT,
 )
+from gui.theme import COLORS, get_font, draw_text, mix_colors
 
 # ---------------------------------------------------------------------------
-# Sizes
+# Sizes of the full-size map picture
 # ---------------------------------------------------------------------------
 TILE_SIZE = 40
-HUD_HEIGHT = 80
 MAP_COLUMNS = 28
 MAP_ROWS = 16
-WINDOW_WIDTH = MAP_COLUMNS * TILE_SIZE            # 1120
-WINDOW_HEIGHT = HUD_HEIGHT + MAP_ROWS * TILE_SIZE  # 720
+MAP_WIDTH = MAP_COLUMNS * TILE_SIZE            # 1120
+MAP_HEIGHT = MAP_ROWS * TILE_SIZE              # 640
 
-# ---------------------------------------------------------------------------
-# Colour palette (dark theme with a cyan accent)
-# ---------------------------------------------------------------------------
-COLORS = {
-    "background": (10, 13, 19),
-    "panel": (18, 23, 33),
-    "panel_light": (27, 34, 48),
-    "border": (45, 56, 76),
-    "text": (226, 232, 240),
-    "muted": (132, 145, 165),
-    "accent": (34, 211, 238),       # cyan  - the thief and main highlights
-    "gold": (250, 204, 21),         # loot and keys
-    "red": (248, 81, 73),           # danger, guards
-    "orange": (251, 146, 60),       # warnings
-    "green": (52, 211, 153),        # success, exit
-    "purple": (167, 139, 250),      # gems
-    "floor_a": (17, 22, 32),
-    "floor_b": (20, 26, 38),
-    "restricted": (44, 21, 30),
-    "restricted_line": (70, 31, 44),
-    "wall": (36, 44, 61),
-    "wall_top": (58, 70, 94),
-    "door": (73, 89, 122),
-    "locked": (150, 46, 56),
-}
+PATH_COLOR = (34, 211, 238)
 
 # Light settings (the glowing view cones of guards and cameras)
 LIGHT_RAY_COUNT = 64            # more rays = smoother cone edge
@@ -76,35 +47,10 @@ GUARD_LIGHT_COLOR = (255, 228, 150)
 CAMERA_LIGHT_COLOR = (120, 225, 255)
 DANGER_LIGHT_COLOR = (255, 72, 62)
 
-_font_cache = {}
-
-
-def get_font(size, bold=False):
-    """Create (and remember) a font. Uses a clean system font if available."""
-    key = (size, bold)
-    if key not in _font_cache:
-        names = "segoeui,calibri,helveticaneue,arial,dejavusans"
-        _font_cache[key] = pygame.font.SysFont(names, size, bold=bold)
-    return _font_cache[key]
-
-
-def mix_colors(color_a, color_b, amount):
-    """Blend two colours. amount=0 gives color_a, amount=1 gives color_b."""
-    return tuple(int(a + (b - a) * amount) for a, b in zip(color_a, color_b))
-
 
 def facing_to_angle(facing):
     """Turn a direction like (1, 0) into an angle in radians."""
     return math.atan2(facing[1], facing[0])
-
-
-def draw_text(surface, text, font, color, position, anchor="topleft"):
-    """Draw text. 'anchor' says which point of the text 'position' refers to."""
-    image = font.render(text, True, color)
-    rect = image.get_rect()
-    setattr(rect, anchor, position)
-    surface.blit(image, rect)
-    return rect
 
 
 # ===========================================================================
@@ -266,13 +212,12 @@ def draw_exit(surface, rect, active, pulse):
 # The Renderer
 # ===========================================================================
 class Renderer:
-    """Draws the game world and the HUD."""
+    """Draws the game world."""
 
     def __init__(self, game):
-        self.map_surface = pygame.Surface((MAP_COLUMNS * TILE_SIZE, MAP_ROWS * TILE_SIZE))
+        self.map_surface = pygame.Surface((MAP_WIDTH, MAP_HEIGHT))
         self.overlay = pygame.Surface(self.map_surface.get_size(), pygame.SRCALPHA)
         self.time = 0.0
-        self.elapsed_seconds = 0.0
         self._gradient_cache = {}
         self._light_cache = {}          # last drawn cone for each light
         self.set_game(game)
@@ -289,6 +234,9 @@ class Renderer:
         self.visual_angles = {}
         self.light_tones = {}       # 0 = calm colour, 1 = danger colour
         self.show_debug_tiles = False
+        self.path_tiles = []        # a planned path to draw (list of tiles)
+        self.explored_tiles = set() # tiles a search has expanded
+        self.frontier_tiles = set() # tiles a search is waiting to expand
         self._light_cache = {}
         self._sight_grid_doors = None
         self.snap_visuals()
@@ -464,7 +412,7 @@ class Renderer:
                 self._flash(COLORS["red"])
             elif event == EVENT_NEED_LOOT:
                 self._toast("Steal the loot before leaving", COLORS["orange"])
-            elif event in (EVENT_ESCAPED, EVENT_CAUGHT, EVENT_EXHAUSTED):
+            elif event in (EVENT_ESCAPED, EVENT_CAUGHT, EVENT_EXHAUSTED, EVENT_TIMEOUT):
                 self._flash(COLORS["green"] if event == EVENT_ESCAPED else COLORS["red"])
 
     def _find_open_door(self):
@@ -492,20 +440,22 @@ class Renderer:
     # ------------------------------------------------------------------
     # Drawing a whole frame
     # ------------------------------------------------------------------
-    def draw(self, screen):
-        screen.fill(COLORS["background"])
+    def draw_view(self, screen, rect, show_messages=True):
+        """Draw the map scaled into 'rect' (keep the 28:16 shape)."""
+        rect = pygame.Rect(rect)
         self._draw_map()
-        screen.blit(self.map_surface, (0, HUD_HEIGHT))
-        self._draw_alert_frame(screen)
-        self._draw_flash(screen)
-        self._draw_toasts(screen)
-        self._draw_hud(screen)
+        self._draw_flash(self.map_surface)
+        screen.blit(pygame.transform.smoothscale(self.map_surface, rect.size), rect.topleft)
+        self._draw_alert_frame(screen, rect)
+        if show_messages:
+            self._draw_toasts(screen, rect)
 
     def _draw_map(self):
         surface = self.map_surface
         surface.blit(self.static_layer, (0, 0))
         self._draw_doors(surface)
         self._draw_exit(surface)
+        self._draw_search(surface)
         self._draw_items(surface)
         self._draw_lights(surface)
         self._draw_cameras(surface)
@@ -520,6 +470,22 @@ class Renderer:
 
     def _pixel_center(self, x, y):
         return (int(x * TILE_SIZE + TILE_SIZE / 2), int(y * TILE_SIZE + TILE_SIZE / 2))
+
+    def _draw_search(self, surface):
+        """Search results: expanded tiles, waiting tiles and the planned path."""
+        if self.explored_tiles or self.frontier_tiles:
+            shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+            for x, y in self.explored_tiles:
+                pygame.draw.rect(shade, (167, 139, 250, 70), self._tile_rect(x, y).inflate(-6, -6),
+                                 border_radius=5)
+            for x, y in self.frontier_tiles:
+                pygame.draw.rect(shade, (251, 146, 60, 200), self._tile_rect(x, y).inflate(-8, -8),
+                                 3, border_radius=5)
+            surface.blit(shade, (0, 0))
+        if len(self.path_tiles) > 1:
+            points = [self._pixel_center(x, y) for x, y in self.path_tiles]
+            pygame.draw.lines(surface, PATH_COLOR, False, points, 8)
+            pygame.draw.circle(surface, PATH_COLOR, points[-1], 12, 4)
 
     def _draw_doors(self, surface):
         vault = self.game.vault
@@ -751,34 +717,33 @@ class Renderer:
             surface.blit(ring, (cx - radius - 2, cy - radius - 2))
 
     # ------------------------------------------------------------------
-    # Screen-wide feedback
+    # Feedback around the map
     # ------------------------------------------------------------------
-    def _draw_alert_frame(self, screen):
+    def _draw_alert_frame(self, screen, rect):
         """A thin coloured border around the map while the alert is raised."""
         level = self.game.alert_level
         if level == ALERT_CALM:
             return
         color = COLORS["red"] if level == ALERT_ALARM else COLORS["orange"]
-        frame = pygame.Rect(0, HUD_HEIGHT, WINDOW_WIDTH, WINDOW_HEIGHT - HUD_HEIGHT)
-        pygame.draw.rect(screen, color, frame, 3)
+        pygame.draw.rect(screen, color, rect.inflate(4, 4), 2)
 
-    def _draw_flash(self, screen):
+    def _draw_flash(self, surface):
         if self.flash_alpha <= 0:
             return
-        flash = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT - HUD_HEIGHT), pygame.SRCALPHA)
+        flash = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         color = self.flash_color
         pygame.draw.rect(flash, (color[0], color[1], color[2], int(self.flash_alpha)),
                          flash.get_rect(), 14)
-        screen.blit(flash, (0, HUD_HEIGHT))
+        surface.blit(flash, (0, 0))
 
-    def _draw_toasts(self, screen):
+    def _draw_toasts(self, screen, rect):
         font = get_font(17, True)
-        y = HUD_HEIGHT + 14
+        y = rect.y + 14
         for text, color, age in self.toasts:
             fade = 1.0 if age < 2.0 else max(0.0, (2.6 - age) / 0.6)
             image = font.render(text, True, color)
             box = pygame.Rect(0, 0, image.get_width() + 32, 34)
-            box.midtop = (WINDOW_WIDTH // 2, y)
+            box.midtop = (rect.centerx, y)
             panel = pygame.Surface(box.size, pygame.SRCALPHA)
             pygame.draw.rect(panel, (10, 13, 19, int(220 * fade)), panel.get_rect(),
                              border_radius=8)
@@ -789,133 +754,17 @@ class Renderer:
             screen.blit(panel, box.topleft)
             y += 40
 
-    # ------------------------------------------------------------------
-    # HUD
-    # ------------------------------------------------------------------
-    def _draw_hud(self, screen):
-        pygame.draw.rect(screen, COLORS["panel"], (0, 0, WINDOW_WIDTH, HUD_HEIGHT))
-        pygame.draw.line(screen, COLORS["border"], (0, HUD_HEIGHT - 1),
-                         (WINDOW_WIDTH, HUD_HEIGHT - 1))
-
-        self._draw_hud_brand(screen, 20)
-        self._draw_hud_energy(screen, 232)
-        self._draw_hud_alert(screen, 462)
-        self._draw_hud_inventory(screen, 646)
-        self._draw_hud_objective(screen, 830)
-        self._draw_hud_time(screen, WINDOW_WIDTH - 24)
-
-    def _hud_label(self, screen, text, x):
-        draw_text(screen, text, get_font(12, True), COLORS["muted"], (x, 16))
-
-    def _draw_hud_brand(self, screen, x):
-        draw_text(screen, "COUNTERPLAY", get_font(22, True), COLORS["text"], (x, 16))
-        draw_text(screen, "SECURITY BREACH IN PROGRESS", get_font(11, True),
-                  COLORS["accent"], (x, 46))
-
-    def _draw_hud_energy(self, screen, x):
-        self._hud_label(screen, "ENERGY", x)
-        energy = self.game.thief.energy
-        ratio = energy / MAX_ENERGY
-        color = COLORS["green"] if ratio > 0.5 else COLORS["orange"] if ratio > 0.25 else COLORS["red"]
-        bar = pygame.Rect(x, 38, 190, 14)
-        pygame.draw.rect(screen, COLORS["panel_light"], bar, border_radius=7)
-        fill = bar.copy()
-        fill.width = max(0, int(bar.width * ratio))
-        if fill.width > 0:
-            pygame.draw.rect(screen, color, fill, border_radius=7)
-        pygame.draw.rect(screen, COLORS["border"], bar, 1, border_radius=7)
-        number_color = COLORS["text"]
-        if ratio <= 0.25 and int(self.time * 3) % 2 == 0:      # blink when low
-            number_color = COLORS["red"]
-        draw_text(screen, str(int(math.ceil(energy))), get_font(14, True), number_color,
-                  (bar.right + 10, bar.centery), "midleft")
-
-    def _draw_hud_alert(self, screen, x):
-        self._hud_label(screen, "ALERT LEVEL", x)
-        level = self.game.alert_level
-        colors = [COLORS["green"], COLORS["orange"], COLORS["red"]]
-        for index in range(3):
-            segment = pygame.Rect(x + index * 26, 40, 22, 10)
-            filled = index <= level
-            color = colors[level] if filled else COLORS["panel_light"]
-            pygame.draw.rect(screen, color, segment, border_radius=3)
-        draw_text(screen, ALERT_NAMES[level], get_font(14, True), colors[level],
-                  (x + 86, 45), "midleft")
-
-    def _draw_hud_inventory(self, screen, x):
-        self._hud_label(screen, "INVENTORY", x)
-        thief = self.game.thief
-        # Key slot
-        key_box = pygame.Rect(x, 36, 34, 30)
-        self._draw_slot(screen, key_box, thief.has_key)
-        if thief.has_key:
-            draw_key(screen, key_box.centerx, key_box.centery, 30)
-        # Loot
-        loot_box = pygame.Rect(x + 44, 36, 34, 30)
-        self._draw_slot(screen, loot_box, thief.has_loot)
-        if thief.has_loot:
-            draw_gold(screen, loot_box.centerx, loot_box.centery, 30)
-        value_color = COLORS["gold"] if thief.has_loot else COLORS["muted"]
-        draw_text(screen, "$" + str(thief.loot_value), get_font(18, True), value_color,
-                  (loot_box.right + 10, loot_box.centery), "midleft")
-
-    def _draw_slot(self, screen, rect, filled):
-        pygame.draw.rect(screen, COLORS["panel_light"], rect, border_radius=6)
-        border = COLORS["gold"] if filled else COLORS["border"]
-        pygame.draw.rect(screen, border, rect, 1, border_radius=6)
-
-    def _draw_hud_objective(self, screen, x):
-        self._hud_label(screen, "OBJECTIVE", x)
-        draw_text(screen, self._current_objective(), get_font(15, True), COLORS["text"],
-                  (x, 36))
-        # Four small bars show progress: key, door, loot, escape
-        done_count = self._objective_progress()
-        for index in range(4):
-            bar = pygame.Rect(x + index * 40, 62, 34, 5)
-            color = COLORS["accent"] if index < done_count else COLORS["panel_light"]
-            pygame.draw.rect(screen, color, bar, border_radius=2)
-
-    def _objective_progress(self):
-        """How many of the four objectives are finished (0 to 3)."""
-        thief = self.game.thief
-        door_open = len(self.game.vault.locked_door_positions()) == 0
-        count = 0
-        if thief.has_key or door_open or thief.has_loot:
-            count = 1
-        if door_open:
-            count = 2
-        if thief.has_loot:
-            count = 3
-        return count
-
-    def _draw_hud_time(self, screen, right):
-        draw_text(screen, "TIME", get_font(12, True), COLORS["muted"], (right, 16), "topright")
-        total = int(self.elapsed_seconds)
-        text = "%d:%02d" % (total // 60, total % 60)
-        draw_text(screen, text, get_font(20, True), COLORS["text"], (right, 34), "topright")
-
-    def draw_banner(self, screen, title, subtitle):
-        """A centred message over the map (used before the mission starts)."""
-        box = pygame.Rect(0, 0, 520, 96)
-        box.center = (WINDOW_WIDTH // 2, HUD_HEIGHT + (WINDOW_HEIGHT - HUD_HEIGHT) // 2 + 170)
+    def draw_banner(self, screen, rect, title, subtitle):
+        """A centred message over the lower part of the map."""
+        box = pygame.Rect(0, 0, 520, 90)
+        box.center = (rect.centerx, rect.bottom - 80)
         panel = pygame.Surface(box.size, pygame.SRCALPHA)
-        pygame.draw.rect(panel, (10, 13, 19, 225), panel.get_rect(), border_radius=12)
+        pygame.draw.rect(panel, (10, 13, 19, 230), panel.get_rect(), border_radius=12)
         pygame.draw.rect(panel, COLORS["accent"], panel.get_rect(), 1, border_radius=12)
         screen.blit(panel, box.topleft)
         draw_text(screen, title, get_font(24, True), COLORS["text"],
-                  (box.centerx, box.y + 32), "center")
+                  (box.centerx, box.y + 30), "center")
         pulse = 0.6 + 0.4 * math.sin(self.time * 4)
-        draw_text(screen, subtitle, get_font(16), mix_colors(COLORS["muted"], COLORS["accent"], pulse),
-                  (box.centerx, box.y + 66), "center")
-
-    def _current_objective(self):
-        """Tell the player what to do next, based on game progress."""
-        thief = self.game.thief
-        door_locked = len(self.game.vault.locked_door_positions()) > 0
-        if thief.has_loot:
-            return "Reach the EXIT"
-        if door_locked and not thief.has_key:
-            return "Find the key"
-        if door_locked:
-            return "Unlock the vault door"
-        return "Steal the loot"
+        draw_text(screen, subtitle, get_font(16),
+                  mix_colors(COLORS["muted"], COLORS["accent"], pulse),
+                  (box.centerx, box.y + 62), "center")

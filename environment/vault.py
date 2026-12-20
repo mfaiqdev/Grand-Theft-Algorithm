@@ -9,8 +9,11 @@ The map is a grid.  Every tile has an (x, y) position:
     x = column (0 is the left edge)
     y = row    (0 is the top edge)
 
-The level is a fixed hand-designed map (no random generation) so that it is
-always possible to finish.
+There are two kinds of vault:
+
+    Vault()           the fixed, hand-designed demo map (below)
+    Vault(seed=101)   a generated map (see vault_generator.py).  The same seed
+                      always builds exactly the same vault.
 """
 
 # ---------------------------------------------------------------------------
@@ -109,9 +112,36 @@ CAMERA_SETUPS = [
 class Vault:
     """Holds the grid, the doors, the items and the restricted zones."""
 
-    def __init__(self, layout=None):
+    def __init__(self, layout=None, seed=None, restricted_zones=None,
+                 guard_routes=None, camera_setups=None):
+        """
+        layout            list of text rows (None = the fixed demo map)
+        seed              whole number >= 0: build a generated vault instead
+        restricted_zones  list of (x1, y1, x2, y2); None = demo map zones
+        guard_routes      list of corner lists;     None = demo map routes
+        camera_setups     list of camera dicts;     None = demo map cameras
+        """
+        if seed is not None:
+            if layout is not None:
+                raise ValueError("Give either a layout or a seed, not both.")
+            # Imported here because vault_generator.py also imports this file.
+            from environment.vault_generator import generate_vault_data
+            data = generate_vault_data(seed)
+            layout = data["layout"]
+            restricted_zones = data["restricted_zones"]
+            guard_routes = data["guard_routes"]
+            camera_setups = data["camera_setups"]
+
         if layout is None:
             layout = LEVEL_LAYOUT
+        if restricted_zones is None:
+            restricted_zones = RESTRICTED_ZONES
+        if guard_routes is None:
+            guard_routes = GUARD_ROUTES
+        if camera_setups is None:
+            camera_setups = CAMERA_SETUPS
+
+        self.seed = seed              # None means "not generated"
 
         self.height = len(layout)
         self.width = len(layout[0])
@@ -127,9 +157,9 @@ class Vault:
         self._parse_layout(layout)
 
         # Level data that other modules read
-        self.restricted_zones = list(RESTRICTED_ZONES)
-        self.guard_routes = [list(route) for route in GUARD_ROUTES]
-        self.camera_setups = [dict(setup) for setup in CAMERA_SETUPS]
+        self.restricted_zones = list(restricted_zones)
+        self.guard_routes = [list(route) for route in guard_routes]
+        self.camera_setups = [dict(setup) for setup in camera_setups]
 
     # ------------------------------------------------------------------
     # Building the map

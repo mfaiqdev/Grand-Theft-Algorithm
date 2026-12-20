@@ -343,9 +343,23 @@ class SecuritySystem:
             nearest = min(free, key=lambda g: manhattan_distance(g.position, last_known_pos))
             nearest.send_to(last_known_pos)
 
-    def guard_is_touching(self, thief_pos):
-        """True if any guard is on, or right next to, the thief's tile."""
+    def guard_is_touching(self, thief_pos, vault=None):
+        """
+        True if a guard is on the thief's tile, right beside it, or diagonally
+        next to it.  A diagonal neighbour only counts if it could really reach
+        across the corner: when both tiles at that corner are walls there is no
+        gap to grab through (pass the vault to apply this).
+        """
         for guard in self.guards:
-            if manhattan_distance(guard.position, thief_pos) <= 1:
+            dx = abs(guard.x - thief_pos[0])
+            dy = abs(guard.y - thief_pos[1])
+            if dx + dy <= 1:
+                return True
+            if dx == 1 and dy == 1 and (vault is None or _corner_is_open(vault, guard.position, thief_pos)):
                 return True
         return False
+
+
+def _corner_is_open(vault, a, b):
+    """For two diagonal tiles: is at least one of the two tiles beside both walkable?"""
+    return vault.is_walkable(a[0], b[1]) or vault.is_walkable(b[0], a[1])

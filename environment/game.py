@@ -226,6 +226,8 @@ class Game:
         if self.status == STATUS_PLAYING:
             reward += self._check_exhausted()
         if self.status == STATUS_PLAYING:
+            reward += self._check_caught()     # stepping next to a guard is enough
+        if self.status == STATUS_PLAYING:
             self._count_down_relocked_doors()
             self._apply_security_action(security_action)
             reward += self._update_security()
@@ -322,7 +324,7 @@ class Game:
         return 0.0
 
     def _check_caught(self):
-        if self.security.guard_is_touching(self.thief.position):
+        if self.security.guard_is_touching(self.thief.position, self.vault):
             self.status = STATUS_CAUGHT
             self.events.append(EVENT_CAUGHT)
             return REWARD_CAUGHT

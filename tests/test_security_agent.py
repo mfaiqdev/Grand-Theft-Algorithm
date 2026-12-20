@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+import random
 import unittest
 
 from ai.security_agent import SecurityAgent, SECURITY_ACTIONS
@@ -132,10 +133,15 @@ class WeakGuardsTests(unittest.TestCase):
                 pass
 
     def test_weak_guards_catch_the_thief_less_often(self):
+        # The mission thief is used because a random thief is caught almost
+        # every time, whatever the guards, so it cannot show a difference.
         agent = SecurityAgent()
-        normal = security_training.evaluate(agent, 30, always_wait=True)
+        random.seed(1)
+        normal = security_training.evaluate(agent, 30, always_wait=True,
+                                            thief="mission")
+        random.seed(1)
         weak = security_training.evaluate(agent, 30, always_wait=True,
-                                          guards="weak")
+                                          guards="weak", thief="mission")
         self.assertLess(weak["caught"], normal["caught"])
 
 

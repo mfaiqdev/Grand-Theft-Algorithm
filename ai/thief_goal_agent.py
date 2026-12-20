@@ -1,285 +1,305 @@
-"""
-thief_goal_agent.py - Thief AI that learns WHICH GOAL to go for.
-The Q-table picks the goal. A* walks the route and looks out for guards.
-"""
+"""Goal-level Q-learning over feasible objectives with a weighted A* navigator."""
 
-import copy
+from collections import deque
 import random
-
 from ai.q_learning import QLearningTable
-from ai.thief_agent import energy_level, guard_distance_level
-from algorithms import astar, bfs
+from ai.thief_agent import guard_distance_level
+from algorithms import astar
 from algorithms.grid_graph import GridGraph
-from algorithms.route_follower import (
-    RouteFollower, available_goals, goal_target as walker_goal_target,
-)
-from algorithms.search_core import run_search
-from environment.game import (
-    ACTION_WAIT, ACTION_UP, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT,
-)
+from algorithms.search_core import manhattan, run_search
+from environment.game import ACTION_WAIT, ACTION_VECTORS
 from environment.security import (
-    compute_visible_tiles, GUARD_VIEW_RANGE, CAMERA_VIEW_RANGE,
+    compute_visible_tiles,
+    GUARD_VIEW_RANGE,
+    CAMERA_VIEW_RANGE,
+    GUARD_CHASE_INTERVAL,
+    GUARD_ALERT_PATROL_INTERVAL,
+    GUARD_PATROL_INTERVAL,
+    build_route,
 )
+from environment.vault import Vault, ITEM_ENERGY, ITEM_GEM, ITEM_GOLD, ITEM_KEY
 
-GOAL_KEY = 0
-GOAL_DOOR = 1
-GOAL_LOOT = 2
-GOAL_EXIT = 3
-GOAL_ENERGY = 4
-GOAL_WAIT = 5
-GOAL_FLEE = 6      # run to a safe tile far from the guards and out of view
-
-ALL_GOALS = [GOAL_KEY, GOAL_DOOR, GOAL_LOOT, GOAL_EXIT, GOAL_ENERGY, GOAL_WAIT,
-             GOAL_FLEE]
 GOAL_NAMES = ["KEY", "DOOR", "LOOT", "EXIT", "ENERGY", "WAIT", "FLEE"]
-
+ALL_GOALS = list(range(len(GOAL_NAMES)))
+GOAL_KEY, GOAL_DOOR, GOAL_LOOT, GOAL_EXIT, GOAL_ENERGY, GOAL_WAIT, GOAL_FLEE = ALL_GOALS
 MAX_GOAL_STEPS = 500
-WAIT_GOAL_STEPS = 10
-INVALID_GOAL_PENALTY = -5.0
-
-SAFETY_MARGIN = 2        # extra ticks of safety when comparing with a guard
-DANGER_HORIZON = 10      # only look this many steps ahead for danger
-CHASE_SPEED = 2.0        # a chasing guard moves one tile every 2 ticks
-PATROL_SPEED = 3.0       # a patrolling guard moves one tile every 3 ticks
-GUARD_CHECK_RANGE = 17   # guards farther than this cannot matter yet
-FLEE_RANGE = 12
-SAFE_ENOUGH = 14         # a tile this much safer than the guard is good enough
-PATIENCE = 20            # after waiting this long, stop fearing far patrols
-UNSAFE_TILE_COST = 60.0
-
-_VECTOR_TO_ACTION = {
-    (0, -1): ACTION_UP, (0, 1): ACTION_DOWN,
-    (-1, 0): ACTION_LEFT, (1, 0): ACTION_RIGHT,
-}
+WAIT_GOAL_STEPS = 2
+ACTIONS = {delta: action for action, delta in ACTION_VECTORS.items()}
 
 
 def make_goal_state_key(state):
-    """Short label WITHOUT any x or y, so it means the same on every map."""
-    thief = state["thief"]
+    t = state["thief"]
+    # A second locked door may remain even after successfully spending the only key.
+    spent = not t["has_key"] and ITEM_KEY not in state["items"].values()
     return (
-        thief["has_key"],
-        len(state["locked_doors"]) == 0,
-        thief["loot_count"] > 0,
-        energy_level(thief["energy"]),
+        t["has_key"],
+        spent,
+        t["loot_count"] > 0,
+        int(t["energy"] >= 30) + int(t["energy"] >= 65),
         state["alert_level"],
-        guard_distance_level(thief, state["guards"]),
+        guard_distance_level(t, state["guards"]),
+        any(g["mode"] == "chase" for g in state["guards"]),
     )
 
 
-class ThiefGoalAgent:
-    """Q-learning chooses the goal; A* walks the route and avoids guards."""
+def xy(actor):
+    return actor["x"], actor["y"]
 
-    def __init__(self, alpha=0.1, gamma=0.95, epsilon=1.0,
-                 epsilon_min=0.05, epsilon_decay=0.995):
+
+class ThiefGoalAgent:
+    def __init__(
+        self, alpha=0.12, gamma=0.98, epsilon=1.0, epsilon_min=0.05, epsilon_decay=0.995
+    ):
         self.table = QLearningTable(
-            ALL_GOALS, alpha=alpha, gamma=gamma, epsilon=epsilon,
-            epsilon_min=epsilon_min, epsilon_decay=epsilon_decay)
-        self.walker = RouteFollower(astar)   # rebuilds the vault from state["seed"]
-        self._graphs = {}                    # cached maps (building one is slow)
-        self._waited = 0
-        self._reset_goal()
+            ALL_GOALS, alpha, gamma, epsilon, epsilon_min, epsilon_decay
+        )
+        self.reset_episode()
 
     def attach(self, game):
-        """Kept so old code still works. The agent now needs only the state."""
+        """Compatibility with earlier training scripts. Only observations are used."""
+
+    def reset_episode(self):
+        self.layout = None
+        self.history = deque(maxlen=16)
+        self.cooldown = 0
+        self.goal = None
+        self.stats = {}
+        self._reset_goal()
 
     def _reset_goal(self):
         self.goal = None
-        self.goal_key = None
-        self.goal_reward = 0.0
         self.goal_steps = 0
-        self.goal_limit = MAX_GOAL_STEPS
-        self._plan_status = "ok"     # "ok", "blocked" (no route) or "arrived"
+        self.goal_reward = 0.0
+        self.goal_key = None
 
-    # ---------------- which goals make sense right now ----------------
-    def _view(self, state):
-        return self.walker._game_view(state)
+    def _prepare(self, state):
+        layout = state.get("seed"), frozenset(map(tuple, state["locked_doors"]))
+        if layout == self.layout:
+            return
+        self.layout = layout
+        self.vault = Vault(seed=layout[0])
+        for p in self.vault.locked_door_positions():
+            if p not in layout[1]:
+                self.vault.unlock_door(*p)
+        self.routes = [build_route(c) for c in self.vault.guard_routes]
+        self.costs = {}
+        self.graphs = {}
+        self.distances = {}
+        self.sight = {}
 
-    def _graph(self, view, opened=()):
-        key = (self.walker._seed, frozenset(view.vault.locked_door_positions()), opened)
-        graph = self._graphs.get(key)
-        if graph is None:
-            if len(self._graphs) > 300:
-                self._graphs.clear()
-            graph = GridGraph(view.vault, open_doors=opened)
-            self._graphs[key] = graph
-        return graph
+    def _graph(self, door=None):
+        if door not in self.graphs:
+            self.graphs[door] = GridGraph(
+                self.vault,
+                open_doors=() if door is None else (door,),
+                extra_cost=lambda p: self.costs.get(p, 0.0),
+            )
+        return self.graphs[door]
+
+    def _dist(self, target):
+        """Reverse BFS, cached until the seed or door layout changes."""
+        if target not in self.distances:
+            g = self._graph(target if target in self.layout[1] else None)
+            d = {target: 0}
+            queue = deque([target])
+            while queue:
+                p = queue.popleft()
+                for n in g.neighbours(p):
+                    if n not in d:
+                        d[n] = d[p] + 1
+                        queue.append(n)
+            self.distances[target] = d
+        return self.distances[target]
+
+    def goal_target(self, goal, state, view=None):
+        self._prepare(state)
+        pos = xy(state["thief"])
+        if goal == GOAL_EXIT:
+            return tuple(state["exit"])
+        if goal == GOAL_DOOR:
+            candidates = self.layout[1] if state["thief"]["has_key"] else ()
+        else:
+            kinds = {
+                GOAL_KEY: (ITEM_KEY,),
+                GOAL_ENERGY: (ITEM_ENERGY,),
+                GOAL_LOOT: (ITEM_GOLD, ITEM_GEM),
+            }.get(goal, ())
+            candidates = [p for p, k in state["items"].items() if k in kinds]
+        return min(
+            ((self._dist(p)[pos], p) for p in candidates if pos in self._dist(p)),
+            default=(0, None),
+        )[1]
 
     def possible_goals(self, state, view=None):
-        """WAIT always; FLEE only when a guard exists; the rest when possible."""
-        view = view or self._view(state)
-        names = available_goals(view)
-        goals = [g for g in ALL_GOALS[:GOAL_FLEE] if GOAL_NAMES[g].lower() in names]
-        if state["guards"]:
-            goals.append(GOAL_FLEE)
-        return goals
+        self._prepare(state)
+        t = state["thief"]
+        if t["loot_count"]:
+            primary = GOAL_EXIT
+        elif t["has_key"]:
+            primary = GOAL_DOOR
+        elif ITEM_KEY in state["items"].values():
+            primary = GOAL_KEY
+        else:
+            primary = GOAL_LOOT
+        goals = [primary] if self.goal_target(primary, state) is not None else []
+        if t["energy"] < 65 and self.goal_target(GOAL_ENERGY, state) is not None:
+            goals.append(GOAL_ENERGY)
+        if not self.cooldown and guard_distance_level(t, state["guards"]) < 2:
+            goals.extend((GOAL_FLEE, GOAL_WAIT))
+        return goals or [GOAL_WAIT]
 
-    # ---------------- danger: which tiles can a guard reach first? ----------------
-    def _guard_maps(self, plain, pos, state):
-        impatient = self._waited > PATIENCE
-        maps = []
-        for g in state["guards"]:
-            if abs(g["x"] - pos[0]) + abs(g["y"] - pos[1]) > GUARD_CHECK_RANGE:
-                continue
-            chasing = g["mode"] in ("chase", "return")
-            speed = CHASE_SPEED if chasing else PATROL_SPEED
-            horizon = DANGER_HORIZON if (chasing or not impatient) else 3
-            maps.append((speed, horizon, bfs.distances_from(plain, (g["x"], g["y"]))))
-        return maps
+    def _visible(self, actor, radius):
+        key = xy(actor), tuple(actor["facing"]), radius
+        if key not in self.sight:
+            self.sight[key] = compute_visible_tiles(self.vault, *key)
+        return self.sight[key]
 
-    @staticmethod
-    def _is_unsafe(maps, tile, steps):
-        for speed, horizon, dist in maps:
-            if tile in dist and steps <= horizon and steps + SAFETY_MARGIN >= speed * dist[tile]:
-                return True
-        return False
-
-    def _flee_target(self, view, state, td, maps):
-        """The closest tile that is safe enough and out of view (else the safest)."""
-        if not maps:
-            return None
-        seen = set()
+    def _danger(self, state, pos):
+        # Estimate next patrol position. Chase targets are hidden, so reserve
+        # one extra tile when the guard is due to move.
+        risk = self.costs
+        risk.clear()
+        for p in self.history:
+            risk[p] = risk.get(p, 0) + 1.6
+        blocked = set()
         for c in state["cameras"]:
-            seen |= compute_visible_tiles(view.vault, (c["x"], c["y"]),
-                                          tuple(c["facing"]), CAMERA_VIEW_RANGE)
-        for g in state["guards"]:
-            seen |= compute_visible_tiles(view.vault, (g["x"], g["y"]),
-                                          tuple(g["facing"]), GUARD_VIEW_RANGE)
-        best, best_score = None, None
-        near, near_steps = None, None
-        for tile, steps in td.items():
-            if steps > FLEE_RANGE:
+            for p in self._visible(c, CAMERA_VIEW_RANGE):
+                risk[p] = risk.get(p, 0) + 1.5
+        for i, g in enumerate(state["guards"]):
+            guard = xy(g)
+            if manhattan(guard, pos) > 13:
                 continue
-            reach = min((speed * dist[tile] for speed, _h, dist in maps if tile in dist),
-                        default=999.0)
-            margin = reach - steps
-            score = margin - (20 if tile in seen else 0)
-            if best_score is None or score > best_score:
-                best, best_score = tile, score
-            if tile not in seen and margin >= SAFE_ENOUGH and \
-                    (near_steps is None or steps < near_steps):
-                near, near_steps = tile, steps
-        return near if near is not None else best
-
-    # ---------------- goal -> next action ----------------
-    def goal_target(self, goal, state, view=None):
-        if goal in (GOAL_WAIT, GOAL_FLEE):
-            return None
-        return walker_goal_target(view or self._view(state), GOAL_NAMES[goal].lower())
+            patrol = g["mode"] == "patrol"
+            interval = GUARD_CHASE_INTERVAL
+            if patrol:
+                interval = (
+                    GUARD_ALERT_PATROL_INTERVAL
+                    if state["alert_level"]
+                    else GUARD_PATROL_INTERVAL
+                )
+            due = (state["tick"] + 1) % interval == 0
+            prediction = guard
+            if patrol and i < len(self.routes) and guard in self.routes[i]:
+                route = self.routes[i]
+                prediction = route[(route.index(guard) + 1) % len(route)]
+            for p in self._visible(g, GUARD_VIEW_RANGE):
+                risk[p] = risk.get(p, 0) + 2
+            gx, gy = guard
+            for dx in range(-4, 5):
+                for dy in range(-4 + abs(dx), 5 - abs(dx)):
+                    p = gx + dx, gy + dy
+                    d = abs(dx) + abs(dy)
+                    if d <= 1 or (
+                        due and (manhattan(p, prediction) <= 1 if patrol else d <= 2)
+                    ):
+                        blocked.add(p)
+                    risk[p] = risk.get(p, 0) + (90, 50, 7, 1.4, 0.3)[d]
+        for p in blocked:
+            risk[p] += 100
+        return blocked
 
     def action_for_goal(self, goal, state):
-        """Next action (0-4) for the goal. Sets self._plan_status."""
-        self._plan_status = "ok"
-        if goal == GOAL_WAIT:
-            return ACTION_WAIT
-
-        view = self._view(state)
-        vault = view.vault
-        pos = view.thief.position
-        plain = self._graph(view)
-        td = bfs.distances_from(plain, pos)
-        maps = self._guard_maps(plain, pos, state)
-
-        def unsafe_cost(tile):
-            return UNSAFE_TILE_COST if self._is_unsafe(maps, tile, td.get(tile, 99)) else 0.0
-
-        def route(target):
-            opened = (target,) if vault.is_locked_door(*target) else ()
-            graph = copy.copy(self._graph(view, opened))   # shares the map, own costs
-            graph._extra_cost = unsafe_cost
-            return run_search(astar.NAME, astar.search(graph, pos, target), graph).path
-
-        def first_step(path):
-            step = (path[1][0] - pos[0], path[1][1] - pos[1])
-            return _VECTOR_TO_ACTION.get(step, ACTION_WAIT)
-
-        if goal == GOAL_FLEE:
-            target = self._flee_target(view, state, td, maps)
-            if target is None:
-                self._plan_status = "blocked"
-                return ACTION_WAIT
-            if target == pos:
-                self._plan_status = "arrived"
-                return ACTION_WAIT
-            path = route(target)
-            return first_step(path) if path and len(path) >= 2 else ACTION_WAIT
-
-        target = self.goal_target(goal, state, view)
-        if target is None:
-            self._plan_status = "blocked"
-            return ACTION_WAIT
-        if target == pos:
-            self._plan_status = "arrived"
-            return ACTION_WAIT
-        path = route(target)
-        if not path or len(path) < 2:
-            self._plan_status = "blocked"
-            return ACTION_WAIT
-        if all(not self._is_unsafe(maps, tile, i)
-               for i, tile in enumerate(path) if i > 0):
-            return first_step(path)
-
-        # The way is not safe: run to a safer tile instead of walking into a guard.
-        flee = self._flee_target(view, state, td, maps)
-        if flee is None or flee == pos:
-            return ACTION_WAIT
-        flee_path = route(flee)
-        return first_step(flee_path) if flee_path and len(flee_path) >= 2 else ACTION_WAIT
-
-    # ---------------- the agent interface ----------------
-    def _pick_goal(self, key, possible, explore):
-        if explore and random.random() < self.table.epsilon:
-            return random.choice(possible)
-        best = max(self.table.get_q(key, g) for g in possible)
-        return random.choice([g for g in possible if self.table.get_q(key, g) == best])
+        self._prepare(state)
+        pos = xy(state["thief"])
+        blocked = self._danger(state, pos)
+        options = list(self._graph().neighbours(pos)) + [pos]
+        safe = [p for p in options if p not in blocked]
+        path = [pos]
+        target = self.goal_target(goal, state)
+        self.progress = 0
+        if goal == GOAL_WAIT and pos not in blocked:
+            move = pos
+        elif target is not None:
+            graph = self._graph(target if goal == GOAL_DOOR else None)
+            result = run_search(astar.NAME, astar.search(graph, pos, target), graph)
+            self.stats["states"] = self.stats.get("states", 0) + result.nodes_expanded
+            self.stats["time_ms"] = self.stats.get("time_ms", 0) + result.time_ms
+            self.stats["plans"] = self.stats.get("plans", 0) + 1
+            path = result.path or [pos]
+            move = path[1] if len(path) > 1 else pos
+            # Unlocking consumes a tick and leaves the thief where it was.
+            landing = pos if move in self.layout[1] else move
+            dist = self._dist(target)
+            if (
+                landing in blocked
+                and safe
+                and not (goal == GOAL_EXIT and move == target)
+            ):
+                move = min(safe, key=lambda p: dist.get(p, 999) + self.costs.get(p, 0))
+                path = [pos, move]
+            self.progress = dist.get(pos, 0) - dist.get(move, 0)
+        else:
+            move = min(
+                safe or options,
+                key=lambda p: self.costs.get(p, 0) + (3 if p == pos else 0),
+            )
+            path = [pos, move]
+        self.stats.update(
+            path=path,
+            path_length=len(path) - 1,
+            path_cost=sum(1 + self.costs.get(p, 0) for p in path[1:]),
+            status=GOAL_NAMES[goal],
+        )
+        return ACTIONS[move[0] - pos[0], move[1] - pos[1]]
 
     def choose_action(self, state, explore=True):
+        if state["tick"] == 0:
+            self.reset_episode()
         key = make_goal_state_key(state)
-        if (self.goal is None or key != self.goal_key
-                or self.goal_steps >= self.goal_limit):
+        if (
+            self.goal is None
+            or self.items != state["items"]
+            or key != self.goal_key
+            or self.goal_steps >= self.goal_limit
+            or self.layout[1] != frozenset(state["locked_doors"])
+        ):
             self._reset_goal()
-            self.goal = self._pick_goal(key, self.possible_goals(state), explore)
+            possible = self.possible_goals(state)
+            row = self.table.q.get(key, {})
+            if explore and random.random() < self.table.epsilon:
+                self.goal = random.choice(possible)
+            else:
+                self.goal = max(possible, key=lambda g: row.get(g, 0.0))
+            self.items = dict(state["items"])
             self.goal_key = key
-            self.goal_limit = WAIT_GOAL_STEPS if self.goal == GOAL_WAIT else MAX_GOAL_STEPS
+            self.goal_limit = {GOAL_WAIT: WAIT_GOAL_STEPS, GOAL_FLEE: 3}.get(
+                self.goal, MAX_GOAL_STEPS
+            )
+            if self.goal in (GOAL_WAIT, GOAL_FLEE):
+                self.cooldown = 10
         self.goal_steps += 1
-        action = self.action_for_goal(self.goal, state)
-        self._waited = self._waited + 1 if action == ACTION_WAIT else 0
-
-        # A goal that cannot be done, or is already reached, ends right now.
-        if self.goal != GOAL_WAIT and action == ACTION_WAIT \
-                and self._plan_status in ("blocked", "arrived"):
-            if explore:
-                if self._plan_status == "blocked":
-                    self._update(self.goal_key, self.goal, INVALID_GOAL_PENALTY, state, True)
-                else:
-                    self._update(self.goal_key, self.goal, self.goal_reward, state, False)
-            self._reset_goal()
-        return action
-
-    def _update(self, key, goal, reward, next_state, done):
-        """Q update that only looks at goals possible in the next state."""
-        row = self.table._row(key)
-        future = 0.0
-        if not done:
-            next_key = make_goal_state_key(next_state)
-            future = max(self.table.get_q(next_key, g)
-                         for g in self.possible_goals(next_state))
-        target = reward + self.table.gamma * future
-        row[goal] += self.table.alpha * (target - row[goal])
+        self.cooldown = max(0, self.cooldown - 1)
+        self.history.append(xy(state["thief"]))
+        return self.action_for_goal(self.goal, state)
 
     def learn(self, state, action, reward, next_state, done):
-        """Learn once per GOAL: add up rewards, update when the situation changes."""
+        """Discount each tick and bootstrap once at the end of the chosen goal."""
         if self.goal is None:
             return
-        self.goal_reward += reward
-        next_key = make_goal_state_key(next_state)
-        if done or next_key != self.goal_key or self.goal_steps >= self.goal_limit:
-            self._update(self.goal_key, self.goal, self.goal_reward, next_state, done)
+        shaped = reward + 0.32 * self.progress - (0.3 if action == ACTION_WAIT else 0)
+        self.goal_reward += self.table.gamma ** (self.goal_steps - 1) * shaped
+        key = make_goal_state_key(next_state)
+        if (
+            done
+            or self.goal_steps >= self.goal_limit
+            or key != self.goal_key
+            or state["locked_doors"] != next_state["locked_doors"]
+            or state["items"] != next_state["items"]
+        ):
+            future = 0.0
+            if not done:
+                values = self.table.q.get(key, {})
+                future = max(
+                    values.get(g, 0.0) for g in self.possible_goals(next_state)
+                )
+            row = self.table.q.setdefault(self.goal_key, dict.fromkeys(ALL_GOALS, 0.0))
+            target = self.goal_reward + self.table.gamma**self.goal_steps * future
+            row[self.goal] += self.table.alpha * (target - row[self.goal])
             self._reset_goal()
 
     def end_episode(self):
         self.table.decay_epsilon()
-        self._reset_goal()
-        self._waited = 0
+        self.reset_episode()
 
     def goal_name(self):
         return GOAL_NAMES[self.goal] if self.goal is not None else "NONE"

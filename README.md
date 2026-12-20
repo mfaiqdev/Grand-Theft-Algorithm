@@ -1,7 +1,8 @@
-# GRAND THEFT ALGORITHM: Cache Me If You Can
+# GRAND THEFT ALGORITHM: Cache Me If You Can!
 
-A 2D top-down heist simulation in Python and Pygame for our Semester 3 *Data
-Structures & Algorithms* + *Artificial Intelligence* project.
+A 2D top-down heist game built with Python and Pygame. It is the **starter
+foundation** for our Semester 3 *Data Structures & Algorithms* + *Artificial
+Intelligence* project.
 
 A thief breaks into a secured facility, steals the loot and escapes, while
 guards and cameras try to stop them.

@@ -1038,7 +1038,7 @@ class Renderer:
             return
         color = COLORS["red"] if level == ALERT_ALARM else COLORS["orange"]
         beat = 0.5 + 0.5 * math.sin(self.time * (10 if level == ALERT_ALARM else 4))
-        fx.edge_glow(screen, rect, color, 70 + 90 * beat if level == ALERT_ALARM else 70 * beat,
+        fx.edge_glow(screen, rect, color, 50 + 70 * beat if level == ALERT_ALARM else 60 * beat,
                      max(16, int(56 * self._view_scale)))
         pygame.draw.rect(screen, mix_colors((60, 30, 30), color, 0.5 + 0.5 * beat),
                          rect.inflate(4, 4), 2)

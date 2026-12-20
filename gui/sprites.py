@@ -380,3 +380,45 @@ def character_icon(kind, height, **options):
     picture = thief(**options) if kind == "thief" else guard(**options)
     width = int(height * CHARACTER_SIZE[0] / CHARACTER_SIZE[1])
     return scaled((kind, tuple(sorted(options.items()))), picture, (width, height))
+
+
+# ---------------------------------------------------------------------------
+# The window icon.  "python -m gui.sprites" paints it again into assets/icon.png.
+# ---------------------------------------------------------------------------
+def make_icon(size=256):
+    """Cache's hood and visor on a dark tile, as a square picture."""
+    big = size * 2
+    picture = pygame.Surface((big, big), pygame.SRCALPHA)
+    unit = big / 64.0
+
+    def box(color, x, y, w, h, radius=0, width=0):
+        pygame.draw.rect(picture, color, (round(x * unit), round(y * unit), round(w * unit),
+                                          round(h * unit)), round(width * unit),
+                         border_radius=round(radius * unit))
+
+    def disc(color, x, y, radius):
+        pygame.draw.circle(picture, color, (round(x * unit), round(y * unit)), round(radius * unit))
+
+    box((9, 13, 26), 2, 2, 60, 60, 14)
+    box(COLORS["gold"], 2, 2, 60, 60, 14, 2)
+    disc((70, 110, 170), 31, 31, 21)                      # a rim of light on the hood
+    disc(HOOD, 32, 32, 21)
+    pygame.draw.polygon(picture, HOOD, [(round(22 * unit), round(15 * unit)),
+                                        (round(42 * unit), round(15 * unit)),
+                                        (round(32 * unit), round(6 * unit))])
+    pygame.draw.ellipse(picture, FACE_SHADOW, (round(17 * unit), round(21 * unit),
+                                               round(30 * unit), round(25 * unit)))
+    box((10, 60, 82), 16, 27, 32, 12, 6)
+    box(VISOR, 17.5, 28.5, 29, 9, 4.5)
+    box((225, 250, 255), 21, 30, 11, 2.6, 1.3)
+    return pygame.transform.smoothscale(picture, (size, size))
+
+
+if __name__ == "__main__":
+    import os
+    pygame.init()
+    pygame.display.set_mode((1, 1), pygame.HIDDEN)
+    target = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "assets", "icon.png")
+    pygame.image.save(make_icon(256), target)
+    print("saved", target)

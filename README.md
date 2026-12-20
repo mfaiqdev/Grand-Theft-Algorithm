@@ -55,6 +55,45 @@ The tests need no window and no graphics.
 
 ---
 
+## Presentation: "Midnight Heist"
+
+The game around the algorithms was rebuilt to look, move and sound like a
+finished indie game.  **None of this changes a rule**: `environment/`,
+`algorithms/`, `ai/`, `ml/` and `tools/` are untouched, and the renderer only
+reads the game (there is a test for that).
+
+| Part | What it is |
+|---|---|
+| 2.5D vault | Walls are raised blocks with a lit top and a shaded face. The vault is dark: guards' torches, cameras, loot and the thief carry light, and walls stop it. The logical grid is still 28 x 16 tiles. |
+| Characters | The thief ("Cache", hood and cyan visor), guards and cameras are drawn by code and walk between tiles. |
+| Feedback | Particles, rings, floating "+$" labels, a "last seen" marker, screen shake, a glowing frame while the alert is raised. |
+| Story | A seven-panel comic-book introduction. It plays by itself on the **first launch only**; "Story" on the title screen replays it. Continue: Right / Enter / Space / click. Previous: Left. Skip: Esc. |
+| Title screen | A moving city, and a **live feed** of the real trained thief playing the real trained Security AI. |
+| Sound | Effects for every game event and music in three layers (calm, suspicious, alarm) that fade in and out with the alert level. |
+| Settings | Master, music and effects volume, mute and screen shake. Saved in `user_settings.json` (not in git). |
+| Algorithm Race | Place badges, progress chains and result bands, all worked out from the four real games. |
+| Heist report | Human vs AI ends with two result cards and a verdict from one printed rule: escape first, then loot value, then fewer steps. |
+
+Extra keys: **M** mute / unmute anywhere, **I** story and **S** settings on the
+title screen. The pause menu has a Settings entry too.
+
+### Assets
+
+Everything is made by code or openly licensed, so there is nothing to credit
+beyond the fonts:
+
+* **Pictures**: none are loaded. `gui/sprites.py`, `gui/backdrop.py` and
+  `gui/comic.py` draw everything. `python -m gui.sprites` repaints the window icon.
+* **Sound**: every effect and music loop is synthesised with numpy by
+  `gui/soundlab.py` and saved in `assets/audio/`. To change a sound, edit that
+  file and run `python -m gui.soundlab` (it writes OGG if `ffmpeg` is
+  installed, otherwise WAV; the game plays either).
+* **Fonts** (`assets/fonts/`, SIL Open Font License, licence files included):
+  Bebas Neue, Chakra Petch, Bangers, Comic Neue. If a font file is missing the
+  game falls back to a system font.
+
+The game needs no new Python package: only what `requirements.txt` already lists.
+
 ## Screens and navigation
 
 ```
@@ -182,6 +221,10 @@ algorithms/      BFS, DFS, Greedy, A*, graph and data structures
 ai/              Q-learning, thief agent, training, controller hooks
 ml/              learned heuristic: data, models, reports
 gui/             app.py, screens/, renderer, panels, widgets
+                 theme, fx, sprites, backdrop, comic  the look (all drawn by code)
+                 hud                                  shared in-mission display
+                 audio, soundlab, settings            sound and saved options
+assets/          audio/ (generated), fonts/ (open licence), icon.png
 tests/           unit tests (the GUI tests run without a window)
 tools/           guard pathfinding demo
 docs/            documentation
@@ -211,4 +254,6 @@ happened.
 * Guards now plan with A*, so they are harder to escape than before.
 * Guards still decide *when* to chase with simple scripted rules.
 * The advance of the game is real time (about 8 steps per second).
-* There is no sound.
+* The sound and the pictures are made by code. They were checked by waveform
+  measurements and screenshots; mixing levels are a matter of taste and can be
+  changed in `gui/soundlab.py` and in Settings.

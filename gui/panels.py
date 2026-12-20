@@ -55,6 +55,16 @@ def draw_trap_detector(screen, rect, game=None):
     if game is None:
         draw_placeholder(screen, area, detail="Dangerous / unsolvable choices will be explained here")
         return
+    if game.is_over():
+        # The detector plans from the thief's position; once the mission has
+        # ended there is nothing left to plan, so say that instead of
+        # showing "still winnable" under a finished game.
+        won = game.status == "won"
+        draw_text(screen, "Mission over: " + game.status.upper(), get_font(13, True),
+                  COLORS["green"] if won else COLORS["red"], (area.x, area.y))
+        draw_lines(screen, pygame.Rect(area.x, area.y + 20, area.width, area.height - 20),
+                   ["No moves left to check.", "Restart to analyse this vault again."])
+        return
     report = TRAPS.report(game.get_state())
     for index, line in enumerate(report.lines):
         if index == 0:

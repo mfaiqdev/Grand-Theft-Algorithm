@@ -128,9 +128,9 @@ class SettingsScreen(Screen):
     # -- drawing -------------------------------------------------------------
     def draw(self, surface):
         draw_background(surface)
-        draw_text(surface, "SETTINGS", get_font(64, False, "display"), COLORS["text"], (290, 62))
+        draw_text(surface, "SETTINGS", get_font(64, False, "display"), COLORS["text"], (290, 44))
         draw_text(surface, "Changes are saved automatically.", get_font(15), COLORS["muted"],
-                  (292, 122))
+                  (292, 114))
         draw_panel(surface, PANEL, "Audio and effects")
         for index, slider in enumerate(self.sliders):
             slider.draw(surface, selected=self.focus == index)

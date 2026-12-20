@@ -309,3 +309,4 @@ class ThiefGoalAgent:
 
     def load(self, path):
         self.table.load(path)
+

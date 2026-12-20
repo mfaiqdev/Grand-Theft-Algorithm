@@ -1,12 +1,16 @@
 """
-COUNTERPLAY: Where AI Takes on AI
-=================================
+GRAND THEFT ALGORITHM: Cache Me If You Can
+==========================================
 Run this file to start the game:
 
     python main.py
 
-main.py only opens the window and starts the App (gui/app.py).  The screens
-live in gui/screens/, and the game rules live in environment/.
+main.py only opens the window, switches the sound on and starts the App
+(gui/app.py).  The screens live in gui/screens/, and the game rules live in
+environment/.
+
+The comic-book introduction plays by itself the first time the game is
+started.  After that it can be watched again with "Story" on the title screen.
 """
 
 import os
@@ -15,7 +19,10 @@ import sys
 import pygame
 
 from gui.app import App
+from gui.audio import audio
 from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+
+WINDOW_TITLE = "GRAND THEFT ALGORITHM - Cache Me If You Can"
 
 
 def load_window_icon():
@@ -41,11 +48,21 @@ def create_window():
 
 
 def main():
+    try:
+        pygame.mixer.pre_init(44100, -16, 2, 512)   # a small buffer: sounds play without delay
+    except pygame.error:
+        pass
     pygame.init()
     load_window_icon()
-    pygame.display.set_caption("COUNTERPLAY - Where AI Takes on AI")
+    pygame.display.set_caption(WINDOW_TITLE)
     screen = create_window()
-    App(screen).run()
+    app = App(screen)
+    audio.start(app.settings)                   # no sound card? the game simply stays silent
+    audio.preload()
+    if not app.settings.get("story_seen"):
+        app.show_story()                        # first launch: tell the story once
+    app.run()
+    audio.stop()
     pygame.quit()
     sys.exit()
 

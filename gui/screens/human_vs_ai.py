@@ -19,6 +19,8 @@ from environment.game import (
 from environment.mission import current_objective, objective_progress, SECURITY_LEARNING
 from environment.player import MAX_ENERGY
 from environment.session import MissionRun
+from gui import hud
+from gui.audio import audio
 from gui.menu import ButtonMenu
 from gui.panels import draw_sentinel, draw_trap_detector
 from gui.renderer import Renderer
@@ -27,11 +29,14 @@ from gui.screens.mission_screen import ModeScreen, STEP_INTERVAL
 from gui.screens.results import OUTCOME_TEXT, OUTCOME_COLORS, comparison_rows
 from gui.theme import COLORS, get_font, draw_text
 from gui.widgets import (
-    DASH, AWAITING, ALERT_COLORS, draw_panel, draw_rows, draw_bar,
-    draw_placeholder, draw_alert_meter, energy_color,
+    DASH, AWAITING, ALERT_COLORS, draw_panel, draw_rows, draw_placeholder,
 )
 
-MAP_RECT = pygame.Rect(16, 64, 840, 480)
+MAP_RECT = pygame.Rect(16, 66, 840, 480)
+COLUMN_X, COLUMN_WIDTH = 872, 392
+LARGE_PANEL, SMALL_PANEL = 216, 132
+STAMPS = {"won": "MISSION REPORT", "caught": "MISSION FAILED", "exhausted": "MISSION FAILED",
+          "timeout": "MISSION FAILED"}
 END_SCREEN_DELAY = 0.9        # seconds to look at the final moment before the menu
 
 PHASE_HUMAN = "human"
@@ -82,8 +87,11 @@ class HumanVsAIScreen(ModeScreen):
                     if self.setup.security == SECURITY_LEARNING else None)
         self.run = MissionRun(self.setup, controller, security)   # a fresh copy of the vault
         self.renderer = Renderer(self.run.game)
+        self.renderer.tick_seconds = STEP_INTERVAL
+        self.watcher = hud.GameWatcher(self.run.game)
         self.popup = None
         self.paused = False
+        audio.set_ducked(False)
         self.glass.clear()
         self.held_actions = []          # movement keys currently held (latest last)
         self.queued_action = None       # a quick tap that has not been used yet
@@ -136,6 +144,7 @@ class HumanVsAIScreen(ModeScreen):
         if self.waiting_for_input:
             self.waiting_for_input = False
             self.step_timer = STEP_INTERVAL
+            audio.play("mission_start", 0.8)
         elif self.step_timer >= STEP_INTERVAL * 0.5:
             self.step_timer = STEP_INTERVAL
 
@@ -168,6 +177,7 @@ class HumanVsAIScreen(ModeScreen):
         if self.paused:
             return
         self.time += dt
+        self.follow_alert([self.run.game])
         self.glass.update(dt)
         self.show_search_on(self.renderer)
         self.renderer.update(dt)
@@ -185,6 +195,8 @@ class HumanVsAIScreen(ModeScreen):
             else:
                 events = self.run.controller_step()
             self.renderer.handle_events(events)
+            for door in self.watcher.after_step(events):
+                self.renderer.announce("Security locked a door", COLORS["red"], door)
         if self.run.over:
             self._finish_phase()
 
@@ -217,92 +229,100 @@ class HumanVsAIScreen(ModeScreen):
                  f"Loot value:    ${result['loot_value']}",
                  f"Energy left:   {int(result['energy'])}"]
         self.popup = ButtonMenu(title, buttons, subtitle, lines,
-                                OUTCOME_COLORS[result["outcome"]])
+                                OUTCOME_COLORS[result["outcome"]], STAMPS[result["outcome"]])
 
     # ------------------------------------------------------------------
     # Drawing
     # ------------------------------------------------------------------
     def draw(self, surface):
+        game = self.run.game
         who = "Turn 1 of 2: you" if self.phase == PHASE_HUMAN else "Turn 2 of 2: AI thief"
         clock = f"{int(self.elapsed) // 60}:{int(self.elapsed) % 60:02d}"
-        self.draw_header(surface, who + "  |  " + clock)
+        self.draw_header(surface, who + "  |  " + clock, game.alert_level)
         self.draw_buttons(surface)
         self.renderer.draw_view(surface, MAP_RECT)
+        self.draw_map_frame(surface, MAP_RECT)
         if self.waiting_for_input:
             self.renderer.draw_banner(surface, MAP_RECT, "MISSION READY",
                                       "Press W A S D or an arrow key to begin")
         elif self.ai_waiting:
             self.renderer.draw_banner(surface, MAP_RECT, AWAITING,
                                       "No AI thief is connected yet. Same vault, fresh start.")
-        self._draw_status(surface, (872, 64, 392, 176), "Human player", PHASE_HUMAN,
-                          self.human_result)
-        self._draw_status(surface, (872, 248, 392, 160), "AI thief", PHASE_AI, self.ai_result)
-        self._draw_comparison(surface, (872, 416, 392, 128))
-        draw_sentinel(surface, (16, 556, 456, 154), self.run.log.entries)
-        self.glass.draw(surface, (480, 556, 420, 154))
-        draw_trap_detector(surface, (908, 556, 356, 154), self.run.game)
+        human_height = LARGE_PANEL if self.phase == PHASE_HUMAN else SMALL_PANEL
+        ai_height = SMALL_PANEL if self.phase == PHASE_HUMAN else LARGE_PANEL
+        self._draw_status(surface, (COLUMN_X, 66, COLUMN_WIDTH, human_height), "Human player",
+                          PHASE_HUMAN, self.human_result)
+        self._draw_status(surface, (COLUMN_X, 74 + human_height, COLUMN_WIDTH, ai_height),
+                          "AI thief", PHASE_AI, self.ai_result)
+        self._draw_comparison(surface, (COLUMN_X, 430, COLUMN_WIDTH, 116))
+        draw_sentinel(surface, (16, 558, 456, 152), self.run.log.entries)
+        self.glass.draw(surface, (480, 558, 420, 152))
+        draw_trap_detector(surface, (908, 558, 356, 152), self.run.game)
         self.draw_popup(surface)
 
     def _draw_status(self, surface, rect, title, phase, result):
         active = self.phase == phase
         tag = "playing now" if active and not self.run.over else ("finished" if result else "")
-        area = draw_panel(surface, rect, title, tag)
+        color = COLORS["accent"] if phase == PHASE_HUMAN else COLORS["purple"]
+        area = draw_panel(surface, rect, title, tag, color)
         if phase == PHASE_AI and self.ai_waiting:
             draw_placeholder(surface, area, detail="Connect an agent in ai/controllers.py")
             return
         if active:
-            self._draw_live_status(surface, area)
+            self._draw_live_status(surface, area, color)
         elif result:
             draw_rows(surface, area, [
                 ("Outcome", OUTCOME_TEXT[result["outcome"]], OUTCOME_COLORS[result["outcome"]]),
-                ("Loot", f"{result['loot_count']} item(s)  ${result['loot_value']}"),
+                ("Loot", f"{result['loot_count']} item(s)  ${result['loot_value']}", COLORS["gold"]),
                 ("Energy left", int(result["energy"])),
                 ("Steps taken", result["steps"]),
-                ("Peak alert", ALERT_NAMES[result["peak_alert"]]),
-            ], line_height=19)
+                ("Peak alert", ALERT_NAMES[result["peak_alert"]],
+                 ALERT_COLORS[result["peak_alert"]]),
+            ], line_height=18)
         else:
             draw_placeholder(surface, area, "Waiting for your turn to finish",
                              "The AI plays the same vault afterwards")
 
-    def _draw_live_status(self, surface, area):
+    def _draw_live_status(self, surface, area, color):
+        """Everything about the thief who is playing right now, read from the game."""
         game = self.run.game
         thief = game.thief
-        outcome = game.status
-        rows = [
-            ("Outcome", OUTCOME_TEXT[outcome],
-             OUTCOME_COLORS[outcome] if outcome != STATUS_PLAYING else COLORS["text"]),
-            ("Loot", f"{thief.loot_count} item(s)  ${thief.loot_value}", COLORS["gold"]),
-            ("Steps taken", thief.steps_taken),
-            ("Alert level", ALERT_NAMES[game.alert_level], ALERT_COLORS[game.alert_level]),
-            ("Objective", current_objective(game)),
-        ]
+        hud.draw_portrait(surface, (area.x, area.y, 50, 56), "thief", self.time, color,
+                          carrying=thief.has_loot)
+        x = area.x + 62
+        if game.status == STATUS_PLAYING:
+            draw_text(surface, "OBJECTIVE", get_font(10, True), COLORS["muted"], (x, area.y))
+            draw_text(surface, current_objective(game), get_font(19, True), COLORS["text"],
+                      (x, area.y + 12), max_width=area.right - x)
+        else:
+            draw_text(surface, "OUTCOME", get_font(10, True), COLORS["muted"], (x, area.y))
+            draw_text(surface, OUTCOME_TEXT[game.status], get_font(19, True),
+                      OUTCOME_COLORS[game.status], (x, area.y + 12))
         if self.phase == PHASE_AI:
             notes = self.run.controller_notes()
-            rows = rows[:4] + [("Decision", notes[0] if notes else DASH)]
-        draw_rows(surface, area, rows, line_height=19)
-        draw_alert_meter(surface, area.x + 100, area.y + 3 * 19 + 5, game.alert_level)
+            hint = "Decision: " + (notes[0] if notes else DASH)
+        elif self.waiting_for_input:
+            hint = "Waiting for your first move"
+        else:
+            hint = "W A S D to move, Space to wait"
+        draw_text(surface, hint, get_font(12), color, (x, area.y + 38), max_width=area.right - x)
 
-        y = area.y + len(rows) * 19 + 6
-        draw_text(surface, "Energy", get_font(14), COLORS["muted"], (area.x, y - 3))
-        ratio = thief.energy / MAX_ENERGY
-        draw_bar(surface, (area.x + 62, y, area.width - 106, 11), ratio, energy_color(ratio))
-        draw_text(surface, str(int(thief.energy + 0.999)), get_font(14, True), COLORS["text"],
-                  (area.right, y - 3), "topright")
-        if self.phase == PHASE_HUMAN:
-            for index in range(4):          # progress: key, door, loot, escape
-                done = index < objective_progress(game)
-                width = (area.width - 24) // 4
-                pygame.draw.rect(surface, COLORS["accent"] if done else COLORS["panel_light"],
-                                 (area.x + index * (width + 8), y + 22, width, 5),
-                                 border_radius=2)
+        hud.draw_objective_chain(surface, (area.x, area.y + 64, area.width, 48),
+                                 objective_progress(game), self.time)
+        hud.draw_energy(surface, (area.x, area.y + 114, area.width, 18), thief.energy, MAX_ENERGY)
+        hud.draw_stats(surface, (area.x, area.y + 138, area.width, 38), [
+            ("Loot", f"${thief.loot_value}  ({thief.loot_count})", COLORS["gold"]),
+            ("Steps", thief.steps_taken),
+            ("Alert", ALERT_NAMES[game.alert_level], ALERT_COLORS[game.alert_level]),
+        ])
 
     def _draw_comparison(self, surface, rect):
         area = draw_panel(surface, rect, "Performance comparison")
-        draw_text(surface, "You", get_font(13, True), COLORS["accent"], (area.x + 190, area.y))
-        draw_text(surface, "AI", get_font(13, True), COLORS["purple"], (area.x + 290, area.y))
+        draw_text(surface, "YOU", get_font(12, True), COLORS["accent"], (area.x + 200, area.y - 2))
+        draw_text(surface, "AI", get_font(12, True), COLORS["purple"], (area.x + 300, area.y - 2))
         rows = comparison_rows(self.human_result, self.ai_result)
-        for index, (label, human, ai) in enumerate(rows[:4]):
-            y = area.y + 18 + index * 19
+        for index, (label, human, ai) in enumerate(rows[:3]):
+            y = area.y + 17 + index * 19
             draw_text(surface, label, get_font(13), COLORS["muted"], (area.x, y))
-            draw_text(surface, human, get_font(13, True), COLORS["text"], (area.x + 190, y))
-            draw_text(surface, ai, get_font(13, True), COLORS["text"], (area.x + 290, y))
+            draw_text(surface, human, get_font(13, True), COLORS["text"], (area.x + 200, y))
+            draw_text(surface, ai, get_font(13, True), COLORS["text"], (area.x + 300, y))

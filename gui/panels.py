@@ -8,6 +8,8 @@ They only SHOW things:
                    heist impossible (DFS over plans, with backtracking)
 """
 
+import pygame
+
 from algorithms import astar
 from algorithms.trap_detector import GameTrapDetector
 from environment.event_log import KIND_GOOD, KIND_WARNING, KIND_DANGER, KIND_INFO
@@ -28,15 +30,19 @@ def draw_sentinel(screen, rect, entries):
     """The newest events at the bottom.  entries = [(tick, kind, message)]."""
     area = draw_panel(screen, rect, "Sentinel", "live events")
     if not entries:
-        draw_lines(screen, area, ["No events yet."])
+        draw_lines(screen, area, ["No events yet.  The facility is quiet."])
         return
     line_height = 18
     visible = max(1, area.height // line_height)
-    for index, (tick, kind, message) in enumerate(entries[-visible:]):
+    shown = entries[-visible:]
+    for index, (tick, kind, message) in enumerate(shown):
         y = area.y + index * line_height
-        draw_text(screen, "t" + str(tick), get_font(12), COLORS["muted"], (area.x, y + 1))
-        draw_text(screen, message, get_font(13), KIND_COLORS[kind], (area.x + 44, y),
-                  max_width=area.width - 44)
+        newest = index == len(shown) - 1
+        color = KIND_COLORS[kind]
+        pygame.draw.circle(screen, color, (area.x + 4, y + 9), 3)
+        draw_text(screen, "t" + str(tick), get_font(11, True), COLORS["dim"], (area.x + 14, y + 2))
+        draw_text(screen, message, get_font(13, newest), color, (area.x + 52, y),
+                  max_width=area.width - 52)
 
 
 # One shared detector: it builds each vault's distance maps only once.
@@ -48,6 +54,16 @@ def draw_trap_detector(screen, rect, game=None):
     area = draw_panel(screen, rect, "Trap Detector", "DFS", COLORS["orange"])
     if game is None:
         draw_placeholder(screen, area, detail="Dangerous / unsolvable choices will be explained here")
+        return
+    if game.is_over():
+        # The detector plans from the thief's position; once the mission has
+        # ended there is nothing left to plan, so say that instead of
+        # showing "still winnable" under a finished game.
+        won = game.status == "won"
+        draw_text(screen, "Mission over: " + game.status.upper(), get_font(13, True),
+                  COLORS["green"] if won else COLORS["red"], (area.x, area.y))
+        draw_lines(screen, pygame.Rect(area.x, area.y + 20, area.width, area.height - 20),
+                   ["No moves left to check.", "Restart to analyse this vault again."])
         return
     report = TRAPS.report(game.get_state())
     for index, line in enumerate(report.lines):

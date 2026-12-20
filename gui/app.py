@@ -1,9 +1,15 @@
 """
 app.py - Keeps track of the current screen and switches between screens.
+
+It also owns the things every screen shares: the player's settings, the music
+that should be playing, and the short "scanner" wipe between two screens.
 """
 
 import pygame
 
+from gui import fx
+from gui.audio import audio
+from gui.settings import Settings
 from gui.screens.base import MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE
 from gui.screens.main_menu import MainMenuScreen
 from gui.screens.setup import SetupScreen
@@ -12,10 +18,12 @@ from gui.screens.ai_vs_ai import AIvsAIScreen
 from gui.screens.algorithm_race import AlgorithmRaceScreen
 from gui.screens.results import ResultsScreen
 from gui.screens.help import HelpScreen
-from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+from gui.screens.settings_screen import SettingsScreen
+from gui.screens.story import StoryScreen
+from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT, COLORS
 
 FPS = 60
-FADE_SPEED = 4.0            # screen fade-in speed (higher = quicker)
+WIPE_TIME = 0.42            # seconds a screen change takes
 
 MODE_SCREENS = {
     MODE_HUMAN_VS_AI: HumanVsAIScreen,
@@ -27,16 +35,37 @@ MODE_SCREENS = {
 class App:
     """Owns the window, the current screen and the game loop."""
 
-    def __init__(self, window):
+    def __init__(self, window, settings=None):
         self.window = window
         self.running = True
-        self.fade = 0.0                 # 1.0 = fully black, fades to 0
+        self.settings = settings or Settings()
+        fx.Shake.enabled = bool(self.settings.get("screen_shake"))
+        self.old_picture = None         # the previous screen, while the wipe runs
+        self.wipe = 1.0                 # 0 = wipe just started, 1 = finished
         self.screen = MainMenuScreen(self)
+        self._enter(self.screen)
 
     # -- changing screens --------------------------------------------------
     def show(self, screen):
+        """Switch to another screen.  It is the current screen immediately;
+        the wipe is only a picture of the old screen sliding away."""
+        try:
+            self.old_picture = self.window.copy()
+            self.wipe = 0.0
+        except pygame.error:
+            self.old_picture = None
         self.screen = screen
-        self.fade = 1.0
+        audio.play("whoosh", 0.7)
+        self._enter(screen)
+
+    def _enter(self, screen):
+        audio.set_music(getattr(screen, "music", "menu"))
+        audio.set_ducked(False)
+        if getattr(screen, "music", "menu") != "heist":
+            audio.set_tension(0)
+        entered = getattr(screen, "on_enter", None)
+        if entered:
+            entered()
 
     def show_main_menu(self):
         self.show(MainMenuScreen(self))
@@ -53,8 +82,19 @@ class App:
     def show_help(self, previous):
         self.show(HelpScreen(self, previous))
 
+    def show_settings(self, previous=None):
+        self.show(SettingsScreen(self, previous or self.screen))
+
+    def show_story(self):
+        self.show(StoryScreen(self))
+
     def quit(self):
         self.running = False
+
+    # -- settings shared by every screen -----------------------------------------
+    def toggle_mute(self):
+        self.settings.set("muted", not self.settings.get("muted"))
+        audio.play("ui_toggle")
 
     # -- the loop --------------------------------------------------------------
     def handle_event(self, event):
@@ -62,19 +102,37 @@ class App:
             self.quit()
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
             pygame.display.toggle_fullscreen()
+        elif (event.type == pygame.KEYDOWN and event.key == pygame.K_m
+              and getattr(self.screen, "mute_key", True)):
+            self.toggle_mute()
         else:
             self.screen.handle_event(event)
 
     def update(self, dt):
-        self.fade = max(0.0, self.fade - dt * FADE_SPEED)
+        if self.wipe < 1.0:
+            self.wipe = min(1.0, self.wipe + dt / WIPE_TIME)
+            if self.wipe >= 1.0:
+                self.old_picture = None
+        audio.update(dt)
         self.screen.update(dt)
 
     def draw(self):
         self.screen.draw(self.window)
-        if self.fade > 0:               # black overlay after a screen change
-            veil = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
-            veil.set_alpha(int(255 * self.fade * 0.85))
-            self.window.blit(veil, (0, 0))
+        if self.old_picture is not None and self.wipe < 1.0:
+            self._draw_wipe()
+
+    def _draw_wipe(self):
+        """A bright scanner line crosses the window and uncovers the new screen."""
+        edge = int(fx.ease_in_out(self.wipe) * (WINDOW_WIDTH + 80)) - 40
+        if edge < WINDOW_WIDTH:
+            left = max(0, edge)
+            self.window.blit(self.old_picture, (left, 0),
+                             (left, 0, WINDOW_WIDTH - left, WINDOW_HEIGHT))
+        glow = fx.glow(60, COLORS["accent"], 120)
+        bar = fx.remember(("wipe_bar",), lambda: pygame.transform.smoothscale(
+            glow, (120, WINDOW_HEIGHT + 200)))
+        self.window.blit(bar, (edge - 60, -100))
+        pygame.draw.line(self.window, (220, 250, 255), (edge, 0), (edge, WINDOW_HEIGHT), 2)
 
     def run(self):
         clock = pygame.time.Clock()

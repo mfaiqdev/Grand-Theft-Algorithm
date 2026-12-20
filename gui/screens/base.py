@@ -40,13 +40,16 @@ class Screen:
         self.app = app
         self.buttons = []
         self.selected = 0
+        self.hover = None           # the button under the mouse, if any
         self.time = 0.0
 
     # -- input -------------------------------------------------------------
     def handle_event(self, event):
         if event.type == pygame.MOUSEMOTION:
+            self.hover = None
             for index, button in enumerate(self.buttons):
                 if button.enabled and button.rect.collidepoint(event.pos):
+                    self.hover = index
                     self._select(index)
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for button in self.buttons:
@@ -102,5 +105,5 @@ class Screen:
 
     def draw_buttons(self, surface):
         for index, button in enumerate(self.buttons):
-            button.draw(surface, selected=self.keyboard_menu and index == self.selected
-                        and button.enabled)
+            chosen = (self.keyboard_menu and index == self.selected) or index == self.hover
+            button.draw(surface, selected=chosen and button.enabled)

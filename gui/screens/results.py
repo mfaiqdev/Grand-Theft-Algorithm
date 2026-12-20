@@ -9,6 +9,7 @@ wins; if both escaped, the bigger loot wins; if the loot is equal, fewer steps.
 import pygame
 
 from environment.game import ALERT_NAMES
+from environment.player import MAX_ENERGY
 from gui import fx, hud
 from gui.audio import audio
 from gui.screens.base import Screen
@@ -168,7 +169,7 @@ class ResultsScreen(Screen):
                       "topright")
         # a bar for the energy that was left
         hud.draw_energy(surface, (rect.x + 22, rect.bottom - 86, rect.width - 44, 18),
-                        result["energy"], 100.0)
+                        int(result["energy"]), MAX_ENERGY)
         draw_text(surface, "Seed " + (str(result["seed"]) if result["seed"] is not None else "demo"),
                   get_font(11), COLORS["dim"], (rect.x + 22, rect.bottom - 28))
 

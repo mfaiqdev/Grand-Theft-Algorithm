@@ -8,6 +8,8 @@ gui.screens - one file per screen.
     human_vs_ai.py     mode 1
     ai_vs_ai.py        mode 2
     algorithm_race.py  mode 3
-    results.py         Human vs AI comparison
+    results.py         the heist report (Human vs AI comparison)
     help.py            How to play
+    settings_screen.py sound volumes, mute, screen shake
+    story.py           the comic-book introduction
 """

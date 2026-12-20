@@ -1,11 +1,21 @@
 """
-gui package - everything the player sees (Pygame).
+gui package - everything the player sees and hears (Pygame).
 
-    app.py        switches between screens and runs the main loop
+    app.py        switches between screens, runs the main loop, plays the wipes
     screens/      one file per screen
-    renderer.py   draws a vault with its guards, cameras and thief
+    renderer.py   draws a vault in 2.5D with light, guards, cameras and thief
+    sprites.py    the characters and items, drawn by code
+    backdrop.py   the midnight city behind the menus
+    comic.py      the artwork of the story introduction
+    hud.py        the in-mission display shared by the three modes
     panels.py     Sentinel, GlassBrain and Trap Detector panels
     menu.py       pause and mission-end pop-ups
-    widgets.py    buttons, panels, bars
+    widgets.py    buttons, sliders, panels, bars
+    fx.py         glows, gradients, particles, screen shake, easing
     theme.py      window size, colours, fonts
+    audio.py      the one place that plays sound
+    soundlab.py   builds every sound and music loop (not needed to play)
+    settings.py   volumes and other choices kept between launches
+
+Nothing in this package changes a game rule: it reads the game and shows it.
 """

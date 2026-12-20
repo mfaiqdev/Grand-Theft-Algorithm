@@ -76,6 +76,7 @@ GUARD_LIGHT_COLOR = (255, 226, 160)
 CAMERA_LIGHT_COLOR = (110, 215, 255)
 DANGER_LIGHT_COLOR = (255, 70, 60)
 
+DOOR_SLIDE_TIME = 0.45          # seconds a vault door takes to slide open or shut
 TOAST_TIME = 2.6
 PULSE_TIME = 0.6
 FLOAT_TIME = 1.2
@@ -136,34 +137,39 @@ def draw_padlock(surface, cx, cy, size):
     _blit_centered(surface, sprites.item("padlock", int(size)), cx, cy)
 
 
-def draw_door(surface, rect, horizontal_bar, state, time=0.0, lock_ratio=None):
+def draw_door(surface, rect, horizontal_bar, state, time=0.0, lock_ratio=None, closed=None):
     """
     Draw a door filling a wall gap.
     horizontal_bar=True means the door sits in a horizontal wall.
     state is DOOR, LOCKED_DOOR or OPEN_DOOR.
     lock_ratio (0..1) is how much of a security lock's time is left, if any.
+    closed (0..1) is how far the two halves are shut while the door is sliding;
+    None means fully shut when locked and fully open otherwise.
     """
     rect = pygame.Rect(rect)
     if state == DOOR:
         _draw_doorway(surface, rect, horizontal_bar)
         return
     locked = state == LOCKED_DOOR
+    if closed is None:
+        closed = 1.0 if locked else 0.0
+    sliding = 0.0 < closed < 1.0
     top = (150, 58, 66) if locked else (52, 104, 92)
     light = (232, 120, 120) if locked else (130, 226, 190)
     face = (84, 30, 38) if locked else (28, 62, 56)
     lamp = COLORS["red"] if locked else COLORS["green"]
-    if horizontal_bar:
-        if locked:
-            slabs = [pygame.Rect(rect.x, rect.y + 8, rect.width, 16)]
-        else:                                               # slid open: two stubs
-            slabs = [pygame.Rect(rect.x, rect.y + 8, 7, 16),
-                     pygame.Rect(rect.right - 7, rect.y + 8, 7, 16)]
+    if horizontal_bar:                                      # two halves meet in the middle
+        half = int(7 + (rect.width / 2 - 7) * closed)
+        slabs = [pygame.Rect(rect.x, rect.y + 8, half, 16),
+                 pygame.Rect(rect.right - half, rect.y + 8, half, 16)]
     else:
-        if locked:
-            slabs = [pygame.Rect(rect.centerx - 8, rect.y, 16, rect.height - 10)]
-        else:
-            slabs = [pygame.Rect(rect.centerx - 8, rect.y, 16, 9),
-                     pygame.Rect(rect.centerx - 8, rect.bottom - 17, 16, 7)]
+        length = rect.height - 10
+        upper = int(9 + (length / 2 - 9) * closed)
+        lower = int(7 + (length / 2 - 7) * closed)
+        slabs = [pygame.Rect(rect.centerx - 8, rect.y, 16, upper),
+                 pygame.Rect(rect.centerx - 8, rect.y + length - lower, 16, lower)]
+    if closed >= 1.0:
+        slabs = [slabs[0].union(slabs[1])]
     for slab in slabs:
         front = pygame.Rect(slab.x, slab.bottom, slab.width, 10)
         pygame.draw.rect(surface, face, front)
@@ -171,7 +177,7 @@ def draw_door(surface, rect, horizontal_bar, state, time=0.0, lock_ratio=None):
         pygame.draw.line(surface, light, slab.topleft, (slab.right - 1, slab.y))
         pygame.draw.line(surface, (20, 10, 14) if locked else (10, 24, 22),
                          (front.x, front.bottom - 1), (front.right - 1, front.bottom - 1))
-    if locked:
+    if locked and not sliding:
         slab = slabs[0]
         step = 8                                             # warning chevrons on the top
         old_clip = surface.get_clip()
@@ -188,10 +194,12 @@ def draw_door(surface, rect, horizontal_bar, state, time=0.0, lock_ratio=None):
             arc.center = slab.center
             pygame.draw.arc(surface, (255, 220, 120), arc, math.pi / 2,
                             math.pi / 2 + math.tau * max(0.02, lock_ratio), 3)
-    else:
+    elif not locked and not sliding:
         strip = (rect.inflate(-18, -30) if horizontal_bar else rect.inflate(-30, -18))
         fx.blit_glow(surface, rect.center, 16, lamp, 70)
         pygame.draw.rect(surface, (40, 150, 116), strip, border_radius=2)
+    else:
+        fx.blit_glow(surface, rect.center, 18, lamp, 120)     # light spills while it moves
 
 
 def _draw_doorway(surface, rect, horizontal_bar):
@@ -276,6 +284,7 @@ class Renderer:
         self._walk = {}             # name -> walk-cycle position
         self._trail = []            # where the thief has just been [x, y, age]
         self._alarm_mix = 0.0       # 0 = calm lighting, 1 = alarm lighting
+        self._door_closed = {}      # door tile -> how far shut it is drawn (0 open .. 1 shut)
         self._loot_value = game.thief.loot_value
         self.snap_visuals()
 
@@ -513,10 +522,26 @@ class Renderer:
                 entry[-1] += dt
             group[:] = [entry for entry in group if entry[-1] < limit]
 
+        self._slide_doors(dt)
         self.particles.update(dt)
         self.shake.update(dt)
         self._alarm_mix = fx.approach(self._alarm_mix, game.alert_level / 2.0, 4.0, dt)
         self.flash_alpha = max(0.0, self.flash_alpha - dt * 220)
+
+    def _slide_doors(self, dt):
+        """Vault doors slide open and shut instead of jumping (only how they look)."""
+        vault = self.game.vault
+        for tile in self._door_tiles:
+            state = vault.tile_at(*tile)
+            if state == DOOR:
+                continue
+            target = 1.0 if state == LOCKED_DOOR else 0.0
+            current = self._door_closed.get(tile, target)
+            if current != target:
+                step = dt / DOOR_SLIDE_TIME
+                current = min(target, current + step) if target > current \
+                    else max(target, current - step)
+            self._door_closed[tile] = current
 
     # ------------------------------------------------------------------
     # Reacting to game events (messages and effects)
@@ -695,7 +720,8 @@ class Renderer:
             ratio = None
             if tile == LOCKED_DOOR and (x, y) in relocked:
                 ratio = relocked[(x, y)] / float(DOOR_LOCK_TICKS)
-            draw_door(surface, rect, horizontal, tile, self.time, ratio)
+            draw_door(surface, rect, horizontal, tile, self.time, ratio,
+                      self._door_closed.get((x, y)))
 
     def _draw_exit(self, surface):
         exit_x, exit_y = self.game.vault.exit_pos

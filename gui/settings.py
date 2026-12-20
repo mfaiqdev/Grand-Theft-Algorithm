@@ -63,7 +63,7 @@ class Settings:
 
     def set(self, key, value, save=True):
         if key in VOLUME_KEYS:
-            value = max(0.0, min(1.0, float(value)))
+            value = round(max(0.0, min(1.0, float(value))), 2)
         self.values[key] = value
         if save:
             self.save()

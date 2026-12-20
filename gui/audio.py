@@ -72,6 +72,9 @@ class AudioManager:
             self.enabled = True
         except pygame.error:
             self.enabled = False
+        if self.enabled and self.music is not None:     # music that was asked for before now
+            wanted, self.music = self.music, None
+            self.set_music(wanted)
         return self.enabled
 
     def stop(self):
@@ -113,6 +116,19 @@ class AudioManager:
                     break
             self.sounds[key] = sound
         return self.sounds[key]
+
+    def preload(self):
+        """Read every sound now, so nothing has to be loaded in the middle of the game."""
+        if not self.enabled:
+            return
+        for folder in (SFX_DIR, MUSIC_DIR):
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError:
+                continue
+            for name in names:
+                if name.endswith((".ogg", ".wav")):
+                    self._load(folder, os.path.splitext(name)[0])
 
     # -- sound effects -----------------------------------------------------------
     def play(self, name, volume=1.0):

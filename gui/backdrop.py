@@ -19,6 +19,7 @@ MARGIN = 60                         # extra width so layers can slide sideways
 SKY_TOP = (4, 7, 18)
 SKY_MID = (10, 20, 46)
 SKY_LOW = (26, 46, 80)
+SEE_THROUGH = (255, 0, 255)
 WARM_WINDOW = (255, 196, 110)
 COOL_WINDOW = (150, 215, 255)
 
@@ -74,6 +75,32 @@ def make_skyline(width, height, base_y, seed, color, lit=0.14, min_w=40, max_w=1
     return picture, beacons
 
 
+def _fast(picture):
+    """
+    The same picture with one see-through colour instead of per-pixel
+    transparency.  The city layers are either solid or empty, so nothing is
+    lost, and they draw several times faster.
+    """
+    solid = pygame.Surface(picture.get_size())
+    solid.fill(SEE_THROUGH)
+    solid.blit(picture, (0, 0))
+    solid.set_colorkey(SEE_THROUGH, pygame.RLEACCEL)
+    return solid
+
+
+def _beam_picture():
+    """One searchlight beam pointing straight up, as light on black (for adding)."""
+    width, height = 110, 800
+    small = pygame.Surface((22, 80))
+    for y in range(80):
+        reach = 1.5 + 9.5 * (1 - y / 79)               # wide at the top, narrow at the lamp
+        for x in range(22):
+            edge = max(0.0, 1 - abs(x - 10.5) / reach)
+            value = int(34 * edge * (0.35 + 0.65 * y / 79))
+            small.set_at((x, y), (value * 4 // 5, value, min(255, value * 5 // 4)))
+    return pygame.transform.smoothscale(small, (width, height))
+
+
 def _build():
     width, height = WINDOW_WIDTH + MARGIN * 2, WINDOW_HEIGHT
     rng = random.Random(28)
@@ -121,18 +148,19 @@ def _build():
         pygame.draw.ellipse(fog, (70, 110, 160, rng.randint(10, 22)), band)
     fog = fx.soften(fog, 8)
 
-    _layers.update(sky=sky, far=far, mid=mid, near=near, fog=fog, stars=stars,
+    sky.blit(fx.vignette((WINDOW_WIDTH, WINDOW_HEIGHT), 150), (0, 0))      # dark corners, baked in
+    far, mid, near = _fast(far), _fast(mid), _fast(near)
+    _layers.update(sky=sky, far=far, mid=mid, near=near, fog=fog, stars=stars, beam=_beam_picture(),
                    beacons=[(x, y, 0.35) for x, y in far_beacons]
                    + [(x, y, 0.6) for x, y in mid_beacons])
 
 
-def _beam(surface, origin, angle, length, width, alpha):
-    """A searchlight beam (a long thin triangle of light)."""
-    left = (origin[0] + math.cos(angle - width) * length,
-            origin[1] + math.sin(angle - width) * length)
-    right = (origin[0] + math.cos(angle + width) * length,
-             origin[1] + math.sin(angle + width) * length)
-    pygame.draw.polygon(surface, (150, 200, 255, alpha), [origin, left, right])
+def _beam(surface, foot, lean):
+    """Add a searchlight standing on 'foot', leaning 'lean' radians from upright."""
+    turned = pygame.transform.rotate(_layers["beam"], -math.degrees(lean))
+    half = _layers["beam"].get_height() / 2
+    centre = (foot[0] + math.sin(lean) * half, foot[1] - math.cos(lean) * half)
+    surface.blit(turned, turned.get_rect(center=centre), special_flags=pygame.BLEND_RGB_ADD)
 
 
 def draw_city(surface, time, pointer=None, rain=True):
@@ -148,13 +176,11 @@ def draw_city(surface, time, pointer=None, rain=True):
             surface.fill((235, 240, 255), (x - 1, y, 3, 1))
             surface.fill((235, 240, 255), (x, y - 1, 1, 3))
 
-    beams = pygame.Surface((WINDOW_WIDTH, 600), pygame.SRCALPHA)
-    _beam(beams, (300 + drift * 0.3, 590), -1.35 + math.sin(time * 0.31) * 0.42, 780, 0.035, 26)
-    _beam(beams, (820 + drift * 0.3, 590), -1.75 + math.sin(time * 0.23 + 2) * 0.5, 820, 0.03, 20)
-    surface.blit(beams, (0, 0))
+    _beam(surface, (300 + drift * 0.3, 600), math.sin(time * 0.31) * 0.42 + 0.2)
+    _beam(surface, (820 + drift * 0.3, 600), math.sin(time * 0.23 + 2) * 0.5 - 0.18)
 
     surface.blit(_layers["far"], (-MARGIN + drift * 0.3, 0))
-    surface.blit(_layers["fog"], (-MARGIN + math.sin(time * 0.05) * 50, 380))
+    surface.blit(_layers["fog"], (-MARGIN + math.sin(time * 0.05) * 50, 400))
     surface.blit(_layers["mid"], (-MARGIN + drift * 0.6, 0))
     blink = math.sin(time * 2.6) > 0.2
     for x, y, depth in _layers["beacons"]:
@@ -162,19 +188,16 @@ def draw_city(surface, time, pointer=None, rain=True):
             px = x - MARGIN + drift * depth
             fx.add_glow(surface, (px, y), 10, (255, 60, 50), 200)
             surface.fill((255, 120, 100), (int(px) - 1, int(y) - 1, 2, 2))
-    surface.blit(_layers["fog"], (-MARGIN - math.sin(time * 0.04) * 60, 470))
     surface.blit(_layers["near"], (-MARGIN + drift, 0))
 
     if rain:
         rng = random.Random(int(time * 30))
-        streaks = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
         for _ in range(70):
             x, y = rng.randint(-40, WINDOW_WIDTH), rng.randint(-20, WINDOW_HEIGHT)
             length = rng.randint(10, 22)
-            pygame.draw.line(streaks, (160, 200, 255, rng.randint(14, 38)),
-                             (x, y), (x - length * 0.25, y + length))
-        surface.blit(streaks, (0, 0))
-    surface.blit(fx.vignette((WINDOW_WIDTH, WINDOW_HEIGHT), 200), (0, 0))
+            shade = rng.randint(34, 62)
+            pygame.draw.line(surface, (shade, shade + 14, shade + 34), (x, y),
+                             (x - length // 4, y + length))
 
 
 def still_city():
@@ -192,7 +215,6 @@ def still_city():
             pygame.draw.line(picture, (16, 24, 40), (x, 0), (x, WINDOW_HEIGHT))
         for y in range(0, WINDOW_HEIGHT, 40):
             pygame.draw.line(picture, (16, 24, 40), (0, y), (WINDOW_WIDTH, y))
-        picture.blit(fx.vignette((WINDOW_WIDTH, WINDOW_HEIGHT), 150), (0, 0))
         _layers["still"] = picture
     return _layers["still"]
 

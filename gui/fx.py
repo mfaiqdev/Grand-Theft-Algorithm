@@ -116,10 +116,33 @@ def glow(radius, color, strength=255, power=1.6):
     return _remember(key, build)
 
 
+def light(radius, color, strength=255, power=1.6):
+    """
+    A round light on black, for ADDING to a picture: the colour itself fades
+    to black at the rim (adding ignores transparency, so glow() cannot be used).
+    """
+    radius = max(2, int(radius))
+    key = ("light", radius, tuple(c // 4 for c in color[:3]), int(strength) // 4, power)
+
+    def build():
+        small = max(8, min(64, radius))
+        picture = pygame.Surface((small * 2, small * 2))
+        for step in range(small):
+            ring = small * (1 - step / small)
+            fade = (step / small) ** power * strength / 255.0
+            pygame.draw.circle(picture, tuple(int(c * fade) for c in color[:3]),
+                               (small, small), max(1, int(ring)))
+        if small != radius:
+            picture = pygame.transform.smoothscale(picture, (radius * 2, radius * 2))
+        return picture
+
+    return _remember(key, build)
+
+
 def add_glow(surface, center, radius, color, strength=255):
     """Add light to a picture (brightens what is there)."""
-    light = glow(radius, color, strength)
-    surface.blit(light, (int(center[0] - radius), int(center[1] - radius)),
+    surface.blit(light(radius, color, strength),
+                 (int(center[0] - radius), int(center[1] - radius)),
                  special_flags=pygame.BLEND_RGB_ADD)
 
 
@@ -153,6 +176,32 @@ def blit_vignette(surface, position, size, color, alpha):
     picture = vignette(size, 255, tuple(color))
     picture.set_alpha(max(0, min(255, int(alpha))))
     surface.blit(picture, position)
+
+
+def edge_glow(surface, rect, color, alpha, depth=44):
+    """
+    Coloured light creeping in from the four edges of a rectangle.  It is made
+    of four thin strips, so it costs far less than a full-size overlay.
+    """
+    rect = pygame.Rect(rect)
+    alpha = max(0, min(255, int(alpha)))
+    if alpha <= 2:
+        return
+    key = ("edge", rect.size, tuple(color[:3]), depth)
+
+    def build():
+        solid = tuple(color[:3])
+        top = vertical_gradient((rect.width, depth), solid + (230,), solid + (0,)).copy()
+        left = pygame.transform.rotate(
+            vertical_gradient((rect.height, depth), solid + (230,), solid + (0,)), 90)
+        return (top, pygame.transform.flip(top, False, True), left,
+                pygame.transform.flip(left, True, False))
+
+    top, bottom, left, right = _remember(key, build)
+    for strip, position in ((top, rect.topleft), (bottom, (rect.x, rect.bottom - depth)),
+                            (left, rect.topleft), (right, (rect.right - depth, rect.y))):
+        strip.set_alpha(alpha)
+        surface.blit(strip, position)
 
 
 def scanlines(size, alpha=26, gap=3):

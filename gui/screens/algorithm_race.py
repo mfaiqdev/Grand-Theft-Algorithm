@@ -23,7 +23,7 @@ from environment.session import MissionRun
 from gui.panels import draw_sentinel, draw_trap_detector
 from gui.renderer import Renderer
 from gui.screens.base import MODE_RACE
-from gui.screens.mission_screen import ModeScreen, STEP_INTERVAL
+from gui.screens.mission_screen import ModeScreen
 from gui.screens.results import OUTCOME_TEXT, OUTCOME_COLORS
 from gui.theme import COLORS, get_font, draw_text
 from gui.widgets import DASH, draw_panel, draw_rows
@@ -157,6 +157,7 @@ class AlgorithmRaceScreen(ModeScreen):
         self.buttons = self.header_buttons([
             ("Preview Routes", "preview", not self.running),
             ("Stop" if self.running else "Start Race", "race", can_race),
+            self.speed_button(),
         ])
 
     def renderers(self):
@@ -201,8 +202,8 @@ class AlgorithmRaceScreen(ModeScreen):
         if not self.running:
             return
         self.step_timer += dt
-        while self.step_timer >= STEP_INTERVAL:
-            self.step_timer -= STEP_INTERVAL
+        while self.step_timer >= self.step_interval:
+            self.step_timer -= self.step_interval
             for panel in self.panels:
                 panel.step()
         if all(p.run.controller is None or p.run.over for p in self.panels):

@@ -16,7 +16,7 @@ from environment.session import MissionRun
 from gui.panels import draw_sentinel, draw_trap_detector
 from gui.renderer import Renderer
 from gui.screens.base import MODE_AI_VS_AI
-from gui.screens.mission_screen import ModeScreen, STEP_INTERVAL
+from gui.screens.mission_screen import ModeScreen
 from gui.screens.results import OUTCOME_TEXT, OUTCOME_COLORS
 from gui.theme import COLORS
 from gui.widgets import (
@@ -48,7 +48,7 @@ class AIvsAIScreen(ModeScreen):
     def _make_buttons(self):
         label = "Stop" if self.running else "Run Episode"
         can_run = self.run.controller is not None and not self.run.over
-        self.buttons = self.header_buttons([(label, "run", can_run)])
+        self.buttons = self.header_buttons([(label, "run", can_run), self.speed_button()])
 
     def renderers(self):
         return [self.renderer]
@@ -72,8 +72,8 @@ class AIvsAIScreen(ModeScreen):
         if not self.running:
             return
         self.step_timer += dt
-        while self.step_timer >= STEP_INTERVAL and not self.run.over:
-            self.step_timer -= STEP_INTERVAL
+        while self.step_timer >= self.step_interval and not self.run.over:
+            self.step_timer -= self.step_interval
             self.renderer.handle_events(self.run.controller_step())
         if self.run.over:
             self.running = False

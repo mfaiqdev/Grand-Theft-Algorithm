@@ -370,6 +370,44 @@ class TestAIvsAI(GuiTest):
             self.assertEqual(self.app.screen.run.game.tick, tick)
 
 
+class TestWatchingSpeed(GuiTest):
+    """The two screens where the AIs play alone can be slowed down to watch."""
+
+    def test_ai_vs_ai_starts_slower_than_the_old_speed_and_can_be_changed(self):
+        from gui.screens.mission_screen import SPEED_LEVELS, STEP_INTERVAL
+        self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+        screen = self.app.screen
+        self.assertGreater(screen.step_interval, STEP_INTERVAL)      # slower than before
+        self.assertIn("Speed: Normal", [b.label for b in screen.buttons])
+        seen = []
+        for _ in SPEED_LEVELS:
+            self.click("Speed: " + SPEED_LEVELS[screen.speed][0])
+            seen.append(screen.step_interval)
+        self.assertEqual(len(set(seen)), len(SPEED_LEVELS))
+        self.assertEqual(screen.speed, 1)                              # back to Normal
+
+    def test_slow_speed_really_takes_fewer_steps(self):
+        from gui.screens.mission_screen import SPEED_LEVELS
+        ticks = {}
+        for index in (0, len(SPEED_LEVELS) - 1):                       # Slow and Fast
+            with mock.patch("gui.screens.ai_vs_ai.create_ai_vs_ai_thief",
+                            return_value=OnlyForTests()):
+                self.app.start_mode(MODE_AI_VS_AI, MissionSetup(101))
+            screen = self.app.screen
+            screen.speed = index
+            screen._make_buttons()
+            self.click("Run Episode")
+            self.frames(40, 0.1)
+            ticks[index] = screen.run.game.tick
+        self.assertLess(ticks[0], ticks[len(SPEED_LEVELS) - 1])
+
+    def test_the_race_has_the_speed_button_but_human_vs_ai_keeps_its_pace(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101))
+        self.assertIn("Speed: Normal", [b.label for b in self.app.screen.buttons])
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101))
+        self.assertFalse([b for b in self.app.screen.buttons if b.label.startswith("Speed")])
+
+
 class TestAlgorithmRace(GuiTest):
     def start(self):
         self.app.start_mode(MODE_RACE, MissionSetup(101))

@@ -11,7 +11,11 @@ from gui.screens.base import Screen, MODE_TITLES
 from gui.theme import COLORS, WINDOW_WIDTH, get_font, draw_text
 from gui.widgets import Button
 
-STEP_INTERVAL = 0.12          # seconds per game tick
+STEP_INTERVAL = 0.12          # seconds per game tick (Human vs AI; "Fast" in the AI screens)
+
+# The two screens where the AIs play by themselves can be slowed down to watch.
+SPEED_LEVELS = (("Slow", 0.5), ("Normal", 0.3), ("Fast", STEP_INTERVAL))
+DEFAULT_SPEED = 1
 
 
 class ModeScreen(Screen):
@@ -29,6 +33,21 @@ class ModeScreen(Screen):
         self.step_timer = 0.0
         self.time = 0.0
         self.glass = GlassBrain()
+        self.speed = DEFAULT_SPEED       # index into SPEED_LEVELS (AI screens only)
+
+    # -- speed (AI vs AI and Algorithm Race) -------------------------------
+    @property
+    def step_interval(self):
+        return SPEED_LEVELS[self.speed][1]
+
+    def speed_button(self):
+        """The header entry that changes the speed: (label, action, enabled)."""
+        return ("Speed: " + SPEED_LEVELS[self.speed][0], "speed", True)
+
+    def change_speed(self, step=1):
+        self.speed = (self.speed + step) % len(SPEED_LEVELS)
+        self.step_timer = 0.0
+        self._make_buttons()
 
     # -- header ------------------------------------------------------------
     def header_buttons(self, extra=()):
@@ -116,6 +135,8 @@ class ModeScreen(Screen):
             self.resume()
         elif action == "restart":
             self.restart()
+        elif action == "speed":
+            self.change_speed()
         elif action == "setup":
             self.app.show_setup(self.mode, self.setup)
         elif action == "menu":

@@ -14,6 +14,7 @@ from environment.game import (
 
 SECURITY_SCRIPTED = "scripted"       # the guards' built-in rules
 SECURITY_LEARNING = "learning"       # the trained Security AI
+SECURITY_NONE = "none"               # an empty facility: no guards or cameras (a pure race)
 
 
 class MissionSetup:

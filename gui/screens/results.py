@@ -58,7 +58,8 @@ class ResultsScreen(Screen):
         draw_background(surface)
         draw_text(surface, "Mission comparison", get_font(36, True), COLORS["text"],
                   (640, 52), "center")
-        draw_text(surface, self.setup.vault_name() + "  |  " + self.setup.security
+        security = "no" if self.setup.security == "none" else self.setup.security
+        draw_text(surface, self.setup.vault_name() + "  |  " + security
                   + " security  |  identical starting conditions", get_font(15),
                   COLORS["accent"], (640, 92), "center")
         draw_panel(surface, (260, 126, 760, 476))

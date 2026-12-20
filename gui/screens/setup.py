@@ -9,10 +9,10 @@ import pygame
 
 from ai.controllers import create_security_controller
 from environment.game import Game
-from environment.mission import MissionSetup, SECURITY_SCRIPTED, SECURITY_LEARNING
+from environment.mission import MissionSetup, SECURITY_SCRIPTED, SECURITY_LEARNING, SECURITY_NONE
 from environment.seeds import random_seed, split_of_seed
 from gui.renderer import Renderer
-from gui.screens.base import Screen, MODE_TITLES, MODE_AI_VS_AI
+from gui.screens.base import Screen, MODE_TITLES, MODE_AI_VS_AI, MODE_RACE
 from gui.theme import COLORS, get_font, draw_text
 from gui.widgets import (
     Button, AWAITING, draw_background, draw_panel, draw_lines, draw_placeholder,
@@ -25,7 +25,8 @@ class SetupScreen(Screen):
     def __init__(self, app, mode, setup=None):
         super().__init__(app)
         self.mode = mode
-        setup = setup or MissionSetup()
+        # The race starts as a pure race (no guards) so the algorithms can finish and be compared.
+        setup = setup or MissionSetup(security=SECURITY_NONE if mode == MODE_RACE else SECURITY_SCRIPTED)
         self.use_seed = setup.seed is not None
         self.seed_text = "101" if setup.seed is None else str(setup.seed)
         # AI vs AI always means learning security; the other modes use the choice.
@@ -41,7 +42,8 @@ class SetupScreen(Screen):
     def _build_preview(self):
         self.error = ""
         try:
-            self.renderer = Renderer(Game(seed=self.current_setup().seed))
+            self.renderer = Renderer(Game(with_security=self.security != SECURITY_NONE,
+                                          seed=self.current_setup().seed))
         except Exception as error:                     # e.g. VaultGenerationError
             self.renderer = None
             self.error = str(error)
@@ -60,13 +62,18 @@ class SetupScreen(Screen):
         if self.mode != MODE_AI_VS_AI:
             # Put the security choice just before "Start" and "Back".
             have_model = create_security_controller(self.current_setup()) is not None
+            choices = []
+            if self.mode == MODE_RACE:                   # only the race can run without guards
+                choices.append(("No security  (pure race)", "none", self.security == SECURITY_NONE, True))
+            choices.append(("Scripted security", "scripted", self.security == SECURITY_SCRIPTED, True))
+            choices.append(("Learning security" if have_model else "Learning security  (not yet available)",
+                            "learning", self.security == SECURITY_LEARNING, have_model))
+            step = 44 if len(choices) == 2 else 38
+            top = 360 if len(choices) == 2 else 348
             self.buttons[-2:-2] = [
-                Button("Scripted security", "scripted", (48, 360, 400, 44),
-                       active=self.security == SECURITY_SCRIPTED),
-                Button("Learning security" if have_model
-                       else "Learning security  (not yet available)", "learning",
-                       (48, 414, 400, 44), active=self.security == SECURITY_LEARNING,
-                       enabled=have_model),
+                Button(label, action, (48, top + index * step, 400, step - 6 if len(choices) == 3 else 44),
+                       active=active, enabled=enabled)
+                for index, (label, action, active, enabled) in enumerate(choices)
             ]
 
     # -- input -------------------------------------------------------------
@@ -98,9 +105,10 @@ class SetupScreen(Screen):
             self.app.show_main_menu()
         elif action == "start":
             self.app.start_mode(self.mode, self.current_setup())
-        elif action in ("scripted", "learning"):
-            self.security = SECURITY_SCRIPTED if action == "scripted" else SECURITY_LEARNING
-            self._build_buttons()
+        elif action in ("none", "scripted", "learning"):
+            self.security = {"none": SECURITY_NONE, "scripted": SECURITY_SCRIPTED,
+                             "learning": SECURITY_LEARNING}[action]
+            self._refresh()
         elif action == "demo":
             self.use_seed = False
             self._refresh()
@@ -144,9 +152,9 @@ class SetupScreen(Screen):
     def _draw_security(self, surface):
         draw_panel(surface, (32, 322, 432, 180), "Security opponent")
         if self.mode != MODE_AI_VS_AI:
-            text = ("The Security AI directs the guards: alerts, door locks, sending a guard."
-                    if self.security == SECURITY_LEARNING
-                    else "Guards and cameras follow their built-in rules.")
+            text = {SECURITY_LEARNING: "The Security AI directs the guards: alerts, door locks, sending a guard.",
+                    SECURITY_NONE: "An empty facility: nothing stops the racers."}.get(
+                        self.security, "Guards and cameras follow their built-in rules.")
             draw_lines(surface, pygame.Rect(48, 468, 400, 30), [text])
             return
         if create_security_controller(self.current_setup()) is None:
@@ -165,8 +173,11 @@ class SetupScreen(Screen):
             return
         self.renderer.draw_view(surface, (488, 148, 768, 439), show_messages=False)
         vault = self.renderer.game.vault
+        empty = self.security == SECURITY_NONE                 # a pure race has no guards or cameras
+        guards = 0 if empty else len(vault.guard_routes)
+        cameras = 0 if empty else len(vault.camera_setups)
         lines = [
-            f"Guards: {len(vault.guard_routes)}    Cameras: {len(vault.camera_setups)}"
+            f"Guards: {guards}    Cameras: {cameras}"
             f"    Locked doors: {len(vault.locked_doors)}    Items: {len(vault.items)}",
             "The same seed always builds exactly this vault.",
         ]

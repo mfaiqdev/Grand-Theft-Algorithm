@@ -15,7 +15,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 
 from environment.game import ACTION_WAIT, STATUS_CAUGHT, STATUS_WON
-from environment.mission import MissionSetup, SECURITY_SCRIPTED, SECURITY_LEARNING
+from environment.mission import MissionSetup, SECURITY_SCRIPTED, SECURITY_LEARNING, SECURITY_NONE
 from gui.app import App
 from gui.screens.ai_vs_ai import AIvsAIScreen
 from gui.screens.algorithm_race import AlgorithmRaceScreen
@@ -164,11 +164,38 @@ class TestSecurityChoicePerMode(GuiTest):
         self.click("Setup")                       # coming back keeps it that way
         self.assertNotIn("Scripted security", self.labels())
 
-    def test_other_modes_keep_the_scripted_choice(self):
-        for mode in ("Human vs AI", "Algorithm Race"):
-            screen = self.open_setup(mode)
-            self.assertIn("Scripted security", self.labels())
-            self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+    def test_human_vs_ai_keeps_the_scripted_choice(self):
+        screen = self.open_setup("Human vs AI")
+        self.assertIn("Scripted security", self.labels())
+        self.assertNotIn("No security  (pure race)", self.labels())
+        self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+
+    def test_the_race_starts_as_a_pure_race_and_can_add_guards(self):
+        screen = self.open_setup("Algorithm Race")
+        self.assertEqual(screen.current_setup().security, SECURITY_NONE)
+        self.click("Scripted security")
+        self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+        self.click("No security  (pure race)")
+        self.assertEqual(screen.current_setup().security, SECURITY_NONE)
+
+    def test_a_pure_race_has_no_guards_or_cameras_in_any_panel(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101, SECURITY_NONE))
+        for panel in self.app.screen.panels:
+            self.assertEqual(panel.run.game.security.guards, [])
+            self.assertEqual(panel.run.game.security.cameras, [])
+            self.assertIsNone(panel.run.security_controller)
+
+    def test_the_race_with_scripted_security_still_has_guards(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101, SECURITY_SCRIPTED))
+        self.assertTrue(self.app.screen.panels[0].run.game.security.guards)
+
+    def test_all_four_racers_finish_a_pure_race(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101, SECURITY_NONE))
+        screen = self.app.screen
+        self.click("Start Race")
+        self.frames(1500, 0.2)
+        self.assertEqual([panel.run.game.status for panel in screen.panels],
+                         ["won"] * 4)
 
     def test_learning_security_can_be_chosen_in_the_other_modes(self):
         for mode in ("Human vs AI", "Algorithm Race"):

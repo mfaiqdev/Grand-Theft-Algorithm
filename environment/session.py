@@ -6,7 +6,7 @@ results, the event log and (optionally) the AI controller.  No graphics here.
 """
 
 from environment.game import Game, MAX_EPISODE_STEPS
-from environment.mission import MissionRecorder
+from environment.mission import MissionRecorder, SECURITY_NONE
 from environment.event_log import EventLog
 
 
@@ -15,7 +15,7 @@ class MissionRun:
         self.setup = setup
         self.controller = controller           # None = a human, or nobody yet
         self.security_controller = security_controller   # None = built-in guards only
-        self.game = Game(seed=setup.seed)
+        self.game = Game(with_security=getattr(setup, "security", None) != SECURITY_NONE, seed=setup.seed)
         self.recorder = MissionRecorder(self.game)
         self.log = EventLog(self.game)
         self.last_reward = 0.0

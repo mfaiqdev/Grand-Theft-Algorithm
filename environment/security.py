@@ -146,6 +146,8 @@ class Guard:
         self.target = None            # tile we are chasing toward
         self.trail = []               # tiles walked while chasing (a stack)
         self.lost_ticks = 0           # ticks since we last saw the thief
+        self.give_up_after = GUARD_GIVE_UP_TICKS   # lost_ticks at which the chase ends
+        self._planned_target = None   # the target give_up_after was worked out for
         self.tick_count = 0
         self.visible_tiles = set()
 
@@ -171,8 +173,38 @@ class Guard:
             vault, self.position, self.facing, GUARD_VIEW_RANGE)
         sees_thief = thief_pos in self.visible_tiles
 
+        if self.mode == MODE_CHASE and not sees_thief:
+            self._keep_chasing_the_last_sighting(vault, alert_level, last_known_pos)
         self._update_mode(sees_thief, thief_pos, alert_level, last_known_pos)
         return sees_thief
+
+    def send_to(self, tile):
+        """Start chasing toward 'tile' (the thief was last seen there)."""
+        self.mode = MODE_CHASE
+        self.target = tile
+        self.lost_ticks = 0
+        self.give_up_after = GUARD_GIVE_UP_TICKS
+        self._planned_target = None
+
+    def _keep_chasing_the_last_sighting(self, vault, alert_level, last_known_pos):
+        """
+        A guard that cannot see the thief still walks to the spot where the thief
+        was last seen (cameras keep that spot up to date).  It only gives up
+        GUARD_GIVE_UP_TICKS after it could have arrived, so a guard that starts
+        far away is not sent home half way there.
+        """
+        if alert_level >= 2 and last_known_pos is not None:
+            self.target = last_known_pos
+        if self.target != self._planned_target:
+            self._planned_target = self.target
+            self.give_up_after = self.lost_ticks + GUARD_GIVE_UP_TICKS + self._travel_ticks(vault)
+
+    def _travel_ticks(self, vault):
+        """About how many ticks the walk to the target will take."""
+        if self.target is None or self.target == self.position:
+            return 0
+        path = astar.find_path(vault, self.position, self.target)
+        return 0 if path is None else (len(path) - 1) * GUARD_CHASE_INTERVAL
 
     # ------------------------------------------------------------------
     # Deciding what to do
@@ -191,9 +223,11 @@ class Guard:
             self.mode = MODE_CHASE
             self.target = thief_pos
             self.lost_ticks = 0
+            self.give_up_after = GUARD_GIVE_UP_TICKS
+            self._planned_target = None
         elif self.mode == MODE_CHASE:
             self.lost_ticks += 1
-            if self.lost_ticks >= GUARD_GIVE_UP_TICKS:
+            if self.lost_ticks >= self.give_up_after:
                 self.mode = MODE_RETURN
                 self.target = None
         elif self.mode == MODE_PATROL and alert_level >= 2 and last_known_pos:
@@ -202,6 +236,8 @@ class Guard:
                 self.mode = MODE_CHASE
                 self.target = last_known_pos
                 self.lost_ticks = 0
+                self.give_up_after = GUARD_GIVE_UP_TICKS
+                self._planned_target = None
 
     # ------------------------------------------------------------------
     # Moving
@@ -289,7 +325,23 @@ class SecuritySystem:
             if guard.update(vault, thief_pos, alert_level, last_known_pos):
                 seen_by_guard = True
 
+        self._make_sure_someone_responds(alert_level, last_known_pos)
         return seen_by_camera, seen_by_guard
+
+    def _make_sure_someone_responds(self, alert_level, last_known_pos):
+        """
+        An alarm never goes unanswered: if no guard is on the way and none was
+        close enough to react by itself, the nearest patrolling guard goes to
+        the spot where the thief was last seen, however far away it is.
+        """
+        if alert_level < 2 or last_known_pos is None:
+            return
+        if any(guard.mode == MODE_CHASE for guard in self.guards):
+            return
+        free = [guard for guard in self.guards if guard.mode == MODE_PATROL]
+        if free:
+            nearest = min(free, key=lambda g: manhattan_distance(g.position, last_known_pos))
+            nearest.send_to(last_known_pos)
 
     def guard_is_touching(self, thief_pos):
         """True if any guard is on, or right next to, the thief's tile."""

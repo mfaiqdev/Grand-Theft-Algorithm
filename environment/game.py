@@ -432,9 +432,7 @@ class Game:
             return
         guard = min(free_guards, key=lambda g: manhattan_distance(
             g.position, self.last_known_pos))
-        guard.mode = MODE_CHASE
-        guard.target = self.last_known_pos
-        guard.lost_ticks = 0
+        guard.send_to(self.last_known_pos)
 
     def _update_alert(self, thief_is_seen):
         """

@@ -7,6 +7,7 @@ Run with:  python -m unittest discover -s tests -v
 """
 
 import json
+import math
 import os
 import sys
 import tempfile
@@ -21,7 +22,7 @@ from environment.game import (
     EVENT_CAUGHT, STATUS_CAUGHT, STATUS_WON,
 )
 from environment.mission import MissionSetup, SECURITY_NONE
-from gui import hud, theme
+from gui import hud, iso, sprites, theme
 from gui.app import App
 from gui.audio import AudioManager, SFX_DIR, MUSIC_DIR, MUSIC_SETS, SOUND_GAPS, audio
 from gui.renderer import Renderer
@@ -278,17 +279,102 @@ class TestRendererOnlyLooks(unittest.TestCase):
         self.assertEqual(renderer.visual_positions["thief"], [float(v) for v in game.thief.position])
 
     def test_light_stops_at_walls(self):
+        """Rays are traced on the grid, so the picture agrees with the game's line of sight."""
         game = Game()
         renderer = Renderer(game)
         vault = game.vault
         x, y = vault.start
-        origin = renderer._pixel_center(x, y)
+        origin = (x + 0.5, y + 0.5)
         for angle in (0.0, 1.57, 3.14, 4.71, 0.7, 2.4):
-            end = renderer._trace_ray(origin, angle, 2000)
-            reached = (int(end[0] // 40), int(end[1] // 40))
-            # the ray ends on (or just inside the edge of) the first blocking tile
+            end = renderer._trace_ray(origin, angle, 100)
+            reached = (int(end[0]), int(end[1]))
+            # the ray ends just inside the first tile that blocks sight
             self.assertTrue(vault.blocks_sight(*reached) or not vault.in_bounds(*reached),
                             (angle, reached))
+            self.assertLess(abs(end[0] - origin[0]) + abs(end[1] - origin[1]), 60)
+        short = renderer._trace_ray(origin, 0.3, 0.4)        # a short reach stops in open floor
+        self.assertAlmostEqual(math.hypot(short[0] - origin[0], short[1] - origin[1]), 0.4)
+
+
+# ---------------------------------------------------------------------------
+class TestIsometricView(unittest.TestCase):
+    """The isometric picture is only a way of looking at the same grid."""
+
+    def test_projection_puts_the_grid_on_the_diagonals(self):
+        ox, oy = iso.project(0, 0)
+        self.assertEqual(iso.project(1, 0), (ox + iso.HALF_W, oy + iso.HALF_H))     # +x: down-right
+        self.assertEqual(iso.project(0, 1), (ox - iso.HALF_W, oy + iso.HALF_H))     # +y: down-left
+        self.assertEqual(iso.project(0, 0, 10), (ox, oy - 10))                      # height: straight up
+        top, right, bottom, left = iso.diamond(3, 4)
+        self.assertEqual((right[0] - left[0], bottom[1] - top[1]), (iso.TILE_W, iso.TILE_H))
+
+    def test_the_whole_vault_fits_on_the_map_picture(self):
+        for seed in (None, 101, 202, 303):
+            vault = Game(seed=seed).vault
+            for x, y in ((0, 0), (vault.width, 0), (vault.width, vault.height), (0, vault.height)):
+                px, py = iso.project(x, y)
+                self.assertTrue(0 <= px <= 1120 and 0 <= py <= 640, (seed, x, y, px, py))
+            self.assertGreaterEqual(iso.project(0, 0, iso.HEIGHT_FAR)[1], 0)
+
+    def test_nearer_things_are_drawn_later(self):
+        self.assertLess(iso.depth_of(2, 2), iso.depth_of(3, 2))
+        self.assertLess(iso.depth_of(2, 2), iso.depth_of(2, 3))
+        renderer = Renderer(Game(seed=101))
+        depths = [entry[0] for entry in renderer._scenery]
+        self.assertEqual(depths, sorted(depths))             # walls are kept back to front
+
+    def test_every_wall_tile_is_scenery_and_nothing_else_is(self):
+        for seed in (None, 101, 202, 303, 404):
+            game = Game(seed=seed)
+            renderer = Renderer(game)
+            vault = game.vault
+            walls = {(x, y) for y in range(vault.height) for x in range(vault.width)
+                     if vault.is_wall(x, y)}
+            self.assertEqual(set(renderer._kinds), walls)    # the picture has exactly the game's walls
+            self.assertEqual(len(renderer._scenery), len(walls))
+            for (x, y), kind in renderer._kinds.items():
+                if kind == "prop":                           # furniture is never on the outer wall
+                    self.assertTrue(0 < x < vault.width - 1 and 0 < y < vault.height - 1)
+
+    def test_walls_between_doors_stay_walls(self):
+        """A stretch of wall with a doorway at each end is part of the building, not furniture."""
+        renderer = Renderer(Game())
+        self.assertNotIn("prop", renderer._kinds.values())   # the demo vault has no loose blocks
+
+    def test_each_seed_has_a_style_and_the_demo_is_steel(self):
+        self.assertEqual(Renderer(Game()).theme_name, "MERIDIAN STEEL")
+        names = {Renderer(Game(seed=seed)).theme_name for seed in (100, 101, 102, 103)}
+        self.assertEqual(len(names), len(iso.THEMES))
+        self.assertEqual(Renderer(Game(seed=101)).theme_name, Renderer(Game(seed=101)).theme_name)
+
+    def test_the_tile_centre_is_where_marks_are_put(self):
+        renderer = Renderer(Game())
+        self.assertEqual(renderer._pixel_center(4, 7), iso.tile_center(4, 7))
+        cx, cy = renderer._pixel_center(4, 7)
+        self.assertTrue(renderer._tile_rect(4, 7).collidepoint(cx, cy))
+
+    def test_characters_face_the_way_they_walk(self):
+        self.assertEqual(sprites.iso_direction((1, 0)), (True, False))      # down-right: front
+        self.assertEqual(sprites.iso_direction((0, 1)), (True, True))       # down-left: front, mirrored
+        self.assertEqual(sprites.iso_direction((-1, 0)), (False, True))     # up-left: back, mirrored
+        self.assertEqual(sprites.iso_direction((0, -1)), (False, False))    # up-right: back
+        for facing in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            for frame in range(4):
+                self.assertEqual(sprites.thief_iso(facing, frame, True).get_size(), sprites.ISO_SIZE)
+                self.assertEqual(sprites.guard_iso(facing, frame, True).get_size(), sprites.ISO_SIZE)
+
+    def test_a_guard_behind_a_wall_is_drawn_before_it(self):
+        game = Game(seed=101)
+        renderer = Renderer(game)
+        renderer.update(0.01)
+        renderer._draw_map()
+        queue = sorted(renderer._scenery + renderer._queue)
+        vx, vy = renderer.visual_positions["thief"]
+        thief_at = [i for i, entry in enumerate(queue) if entry[4] is None
+                    and abs(entry[0] - (vx + vy + 1.02)) < 1e-6]
+        self.assertTrue(thief_at)
+        for entry in queue[:thief_at[0]]:                    # everything before is not nearer
+            self.assertLessEqual(entry[0], vx + vy + 1.02)
 
 
 # ---------------------------------------------------------------------------

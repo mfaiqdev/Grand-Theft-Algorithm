@@ -51,6 +51,9 @@ MOVE_KEYS = {
 }
 
 
+KEY_NAMES = {ACTION_UP: "W", ACTION_RIGHT: "D", ACTION_DOWN: "S", ACTION_LEFT: "A"}
+
+
 class HumanVsAIScreen(ModeScreen):
     mode = MODE_HUMAN_VS_AI
     pause_message = "The facility waits for you."
@@ -241,10 +244,13 @@ class HumanVsAIScreen(ModeScreen):
         self.draw_header(surface, who + "  |  " + clock, game.alert_level)
         self.draw_buttons(surface)
         self.renderer.draw_view(surface, MAP_RECT)
-        self.draw_map_frame(surface, MAP_RECT)
+        self.draw_map_frame(surface, MAP_RECT, label=self.renderer.theme_name)
+        if self.phase == PHASE_HUMAN:                    # which key walks which way
+            held = [KEY_NAMES[action] for action in self.held_actions if action in KEY_NAMES]
+            hud.draw_iso_compass(surface, (MAP_RECT.x + 84, MAP_RECT.bottom - 52), held)
         if self.waiting_for_input:
             self.renderer.draw_banner(surface, MAP_RECT, "MISSION READY",
-                                      "Press W A S D or an arrow key to begin")
+                                      "Press W A S D or an arrow key to begin (see the compass)")
         elif self.ai_waiting:
             self.renderer.draw_banner(surface, MAP_RECT, AWAITING,
                                       "No AI thief is connected yet. Same vault, fresh start.")
@@ -304,7 +310,7 @@ class HumanVsAIScreen(ModeScreen):
         elif self.waiting_for_input:
             hint = "Waiting for your first move"
         else:
-            hint = "W A S D to move, Space to wait"
+            hint = "W A S D walk the diagonals, Space waits"
         draw_text(surface, hint, get_font(12), color, (x, area.y + 38), max_width=area.right - x)
 
         hud.draw_objective_chain(surface, (area.x, area.y + 64, area.width, 48),

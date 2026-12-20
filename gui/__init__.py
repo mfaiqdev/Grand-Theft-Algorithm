@@ -3,7 +3,8 @@ gui package - everything the player sees and hears (Pygame).
 
     app.py        switches between screens, runs the main loop, plays the wipes
     screens/      one file per screen
-    renderer.py   draws a vault in 2.5D with light, guards, cameras and thief
+    renderer.py   draws a vault as an isometric world, in depth order, with light
+    iso.py        grid -> isometric picture: projection, boxes, walls, furniture, styles
     sprites.py    the characters and items, drawn by code
     backdrop.py   the midnight city behind the menus
     comic.py      the artwork of the story introduction

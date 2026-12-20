@@ -189,6 +189,37 @@ def draw_portrait(surface, rect, kind, clock, color=None, carrying=False, chasin
     surface.set_clip(old_clip)
 
 
+def draw_iso_compass(surface, center, held=()):
+    """
+    Which way each movement key goes on the isometric map.  The grid's axes
+    run along the diagonals of the screen, so W is up-right, D is down-right,
+    S is down-left and A is up-left.  'held' lists the keys being pressed.
+    """
+    cx, cy = center
+    reach_x, reach_y = 34, 17
+    pygame.draw.polygon(surface, (12, 18, 30), [(cx, cy - reach_y - 6), (cx + reach_x + 12, cy),
+                                                (cx, cy + reach_y + 6), (cx - reach_x - 12, cy)])
+    pygame.draw.polygon(surface, (44, 58, 86), [(cx, cy - reach_y - 6), (cx + reach_x + 12, cy),
+                                                (cx, cy + reach_y + 6), (cx - reach_x - 12, cy)], 1)
+    for key, dx, dy in (("W", 1, -1), ("D", 1, 1), ("S", -1, 1), ("A", -1, -1)):
+        lit = key in held
+        color = COLORS["accent"] if lit else COLORS["muted"]
+        tip = (cx + dx * reach_x * 0.5, cy + dy * reach_y * 0.5)
+        pygame.draw.line(surface, color, (cx, cy), tip, 2)
+        ax, ay = dx * 2.0, dy * 1.0                                # along the arrow
+        length = math.hypot(ax, ay)
+        ax, ay = ax / length, ay / length
+        pygame.draw.polygon(surface, color, [
+            (tip[0] + ax * 6, tip[1] + ay * 6),
+            (tip[0] - ay * 4, tip[1] + ax * 4), (tip[0] + ay * 4, tip[1] - ax * 4)])
+        box = pygame.Rect(0, 0, 18, 18)
+        box.center = (cx + dx * (reach_x * 0.5 + 22), cy + dy * (reach_y * 0.5 + 15))
+        pygame.draw.rect(surface, mix_colors((16, 22, 36), COLORS["accent"], 0.5 if lit else 0.0),
+                         box, border_radius=3)
+        pygame.draw.rect(surface, color, box, 1, border_radius=3)
+        draw_text(surface, key, get_font(12, True), COLORS["text"], box.center, "center")
+
+
 class GameWatcher:
     """
     Listens to one game and plays its sounds.  It never changes the game; it

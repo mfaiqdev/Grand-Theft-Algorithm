@@ -200,9 +200,12 @@ class ModeScreen(Screen):
         if self.popup is not None and self.popup_ready():
             self.popup.draw(surface)
 
-    def draw_map_frame(self, surface, rect, color=None):
-        """Viewfinder corners around a map."""
+    def draw_map_frame(self, surface, rect, color=None, label=""):
+        """Viewfinder corners around a map, and the name of the vault's style."""
         color = color or mix_colors(COLORS["border"], COLORS["accent"], 0.6)
+        if label:
+            draw_text(surface, label, get_font(11, True), COLORS["dim"],
+                      (pygame.Rect(rect).right - 12, pygame.Rect(rect).y + 10), "topright")
         outer = pygame.Rect(rect).inflate(10, 10)
         length = 16
         for corner, dx, dy in ((outer.topleft, 1, 1), (outer.topright, -1, 1),

@@ -246,6 +246,157 @@ def guard(facing=(1, 0), frame=0, chasing=False):
 
 
 # ---------------------------------------------------------------------------
+# Three-quarter views for the isometric vault.
+#
+# In the isometric view a character faces one of four diagonals.  Two pictures
+# are painted - facing down-right (we see the front) and facing up-right (we
+# see the back) - and mirrored for the two left-hand directions.
+#
+#     grid (+1, 0) -> down-right      grid (0, +1) -> down-left
+#     grid (-1, 0) -> up-left         grid (0, -1) -> up-right
+# ---------------------------------------------------------------------------
+ISO_SCALE = 1.2                     # characters are drawn a little larger in the isometric vault
+ISO_SIZE = (round(CHARACTER_SIZE[0] * ISO_SCALE), round(CHARACTER_SIZE[1] * ISO_SCALE))
+ISO_FEET = (round(FEET[0] * ISO_SCALE), round(FEET[1] * ISO_SCALE))
+
+
+def iso_direction(facing):
+    """Grid facing (dx, dy) -> (front view?, mirrored?)."""
+    dx, dy = facing
+    if abs(dx) >= abs(dy):
+        return (True, False) if dx > 0 else (False, True)       # down-right / up-left
+    return (True, True) if dy > 0 else (False, False)           # down-left / up-right
+
+
+def _paint_thief_iso(front, frame, carrying):
+    c = Canvas(*CHARACTER_SIZE)
+    left_leg, right_leg = _leg_lengths(frame)
+    swing = _swing(frame)
+    bob = 1 if frame % 2 else 0
+    stride = {0: 0, 1: 1.5, 2: 0, 3: -1.5}[frame % 4]
+    c.rect(SUIT_DARK, 16.5 - stride, 44, 6, left_leg, 2)        # legs
+    c.rect((16, 24, 44), 24.5 + stride, 44, 6, right_leg, 2)
+    if front:
+        if carrying:
+            c.circle(SACK, 11.5, 29 + bob, 7.5)
+            c.circle((170, 126, 60), 9.5, 26.5 + bob, 2.8)
+            c.circle(COLORS["gold"], 13, 23.5 + bob, 1.6)
+        else:
+            c.rect(SUIT_DARK, 9.5, 29 + bob, 7, 13, 3)          # the pack shows behind a shoulder
+        c.rect(SUIT_DARK, 11, 30 + bob - swing, 5.5, 13, 3)      # far arm
+        c.rect(SUIT, 13.5, 27 + bob, 21, 20, 6)
+        c.rect(SUIT_LIGHT, 26, 28.5 + bob, 6.5, 13, 3)
+        c.rect(SUIT_DARK, 13.5, 41 + bob, 21, 3)
+        c.rect(VISOR, 25, 41 + bob, 4, 3, 1)
+        c.rect((26, 38, 66), 31, 29 + bob + swing, 6, 14, 3)     # near arm
+        c.circle(HOOD, 24, 17 + bob, 11.5)
+        c.poly(HOOD, [(18, 8.5 + bob), (28, 8 + bob), (22, 3.5 + bob)])
+        c.circle((40, 58, 96), 18.5, 13 + bob, 4.2)
+        c.ellipse(FACE_SHADOW, 18.5, 11 + bob, 16.5, 13.5)
+        c.rect(VISOR, 20.5, 15 + bob, 14, 5, 2.5)
+        c.rect((225, 250, 255), 24.5, 15.8 + bob, 5.5, 1.6, 0.8)
+    else:
+        c.rect(SUIT_DARK, 32, 30 + bob + swing, 5.5, 13, 3)      # far arm
+        c.rect(SUIT, 13.5, 27 + bob, 21, 20, 6)
+        c.rect(SUIT_LIGHT, 28, 28.5 + bob, 5, 12, 2.5)
+        c.rect(SUIT_DARK, 13.5, 41 + bob, 21, 3)
+        if carrying:
+            c.circle(SACK, 21, 35 + bob, 9.5)
+            c.circle((170, 126, 60), 18, 32 + bob, 3.2)
+            c.rect((92, 64, 28), 17, 25 + bob, 8, 3, 1)
+            c.circle(COLORS["gold"], 24.5, 30 + bob, 1.7)
+        else:
+            c.rect(SUIT_DARK, 14, 29 + bob, 15, 14, 4)           # the pack
+            c.rect((30, 44, 76), 16, 31 + bob, 11, 3, 1)
+            c.rect(VISOR, 20, 37 + bob, 2, 2)
+        c.rect((26, 38, 66), 10.5, 29 + bob - swing, 6, 14, 3)   # near arm
+        c.circle(HOOD, 24, 17 + bob, 11.5)
+        c.poly(HOOD, [(19, 8 + bob), (29, 8.5 + bob), (25, 3.5 + bob)])
+        c.circle((40, 58, 96), 20, 12.5 + bob, 4.2)
+        c.line(SUIT_DARK, (22, 6 + bob), (21, 26 + bob), 0.9)
+        c.rect(VISOR, 32.5, 15 + bob, 3.2, 5, 1.5)               # a sliver of the visor
+    return c
+
+
+def thief_iso(facing=(1, 0), frame=0, carrying=False):
+    front, mirrored = iso_direction(facing)
+    key = ("thief_iso", front, mirrored, frame % 4, bool(carrying))
+
+    def build():
+        canvas = _paint_thief_iso(front, frame % 4, bool(carrying))
+        return (canvas.flipped() if mirrored else canvas).done(ISO_SIZE)
+
+    return _remember(key, build)
+
+
+def _paint_guard_iso(front, frame, chasing):
+    c = Canvas(*CHARACTER_SIZE)
+    trim = RED if chasing else AMBER
+    left_leg, right_leg = _leg_lengths(frame)
+    swing = _swing(frame)
+    bob = 1 if frame % 2 else 0
+    stride = {0: 0, 1: 1.5, 2: 0, 3: -1.5}[frame % 4]
+    c.rect(TROUSERS, 16 - stride, 44, 6.5, left_leg, 2)
+    c.rect((20, 24, 38), 24.5 + stride, 44, 6.5, right_leg, 2)
+    if front:
+        c.rect(UNIFORM_DARK, 8, 29 + bob - swing, 6, 14, 3)       # far arm
+        c.rect(UNIFORM, 11.5, 26 + bob, 25, 21, 5)
+        c.rect(UNIFORM_DARK, 17, 28 + bob, 17, 15, 3)             # vest
+        c.rect(UNIFORM_LIGHT, 31, 27.5 + bob, 3.5, 13, 1.5)
+        c.rect(trim, 28.5, 30.5 + bob, 4, 5, 1)                   # badge
+        c.rect(trim, 11.5, 26 + bob, 7, 3.6, 1.8)
+        c.rect(trim, 29.5, 26 + bob, 7, 3.6, 1.8)
+        c.rect((20, 24, 38), 11.5, 42 + bob, 25, 3)
+        c.rect(UNIFORM_DARK, 33.5, 28 + bob + swing, 6.5, 13, 3)  # near arm, holding the torch
+        c.rect((220, 224, 232), 36, 39 + bob + swing, 7, 3.6, 1)
+        c.circle((255, 244, 200), 43.5, 40.8 + bob + swing, 2.3)
+        c.circle(SKIN, 24.5, 17.5 + bob, 8.6)
+        c.circle((40, 30, 30), 23, 19 + bob, 1.25)
+        c.circle((40, 30, 30), 29.4, 19 + bob, 1.25)
+        c.ellipse(CAP, 14.5, 6.5 + bob, 20, 11)
+        c.rect((16, 20, 34), 18, 13.5 + bob, 18, 3.2, 1.6)        # brim
+        c.circle(trim, 27, 10.5 + bob, 2.1)
+    else:
+        c.rect(UNIFORM_DARK, 34, 29 + bob + swing, 6, 14, 3)      # far arm, holding the torch
+        c.rect((220, 224, 232), 36, 36 + bob + swing, 6, 3.4, 1)
+        c.circle((255, 244, 200), 42.5, 37.5 + bob + swing, 2.1)
+        c.rect(UNIFORM, 11.5, 26 + bob, 25, 21, 5)
+        c.rect(UNIFORM_DARK, 14, 31 + bob, 19, 5, 1)
+        c.rect(trim, 16, 32.5 + bob, 15, 2, 1)
+        c.rect(trim, 11.5, 26 + bob, 7, 3.6, 1.8)
+        c.rect(trim, 29.5, 26 + bob, 7, 3.6, 1.8)
+        c.rect((20, 24, 38), 11.5, 42 + bob, 25, 3)
+        c.rect(UNIFORM_DARK, 8, 28 + bob - swing, 6.5, 14, 3)     # near arm
+        c.circle(SKIN, 24, 17.5 + bob, 8.6)
+        c.ellipse(CAP, 14, 6.5 + bob, 20, 15)
+        c.rect((16, 20, 34), 22, 17.5 + bob, 13, 2.4, 1.2)
+    return c
+
+
+def guard_iso(facing=(1, 0), frame=0, chasing=False):
+    front, mirrored = iso_direction(facing)
+    key = ("guard_iso", front, mirrored, frame % 4, bool(chasing))
+
+    def build():
+        canvas = _paint_guard_iso(front, frame % 4, bool(chasing))
+        return (canvas.flipped() if mirrored else canvas).done(ISO_SIZE)
+
+    return _remember(key, build)
+
+
+def ghost(picture, alpha):
+    """A see-through copy of a picture, for showing a character behind a wall."""
+    key = ("ghost", id(picture), alpha)
+
+    def build():
+        copy = picture.copy()
+        copy.fill((255, 255, 255, alpha), special_flags=pygame.BLEND_RGBA_MULT)
+        return copy
+
+    return _remember(key, build)
+
+
+# ---------------------------------------------------------------------------
 # A camera, seen from above.  'angle' in radians; 0 = looking right.
 # ---------------------------------------------------------------------------
 CAMERA_ANGLES = 48

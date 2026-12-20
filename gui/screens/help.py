@@ -18,7 +18,7 @@ OBJECTIVE = [
     ("4", "Run to the EXIT.", "green"),
 ]
 CONTROLS = [
-    ("W A S D / Arrows", "move (Human vs AI)"),
+    ("W A S D / Arrows", "walk the diagonals (see the compass)"),
     ("Space", "stand still (Human vs AI)"),
     ("P or Esc", "pause"),
     ("R", "restart"),
@@ -28,7 +28,8 @@ CONTROLS = [
     ("M", "mute / unmute"),
 ]
 RULES = [
-    "Guards and cameras see in a cone of light.",
+    "W goes up-right, D down-right, S down-left, A up-left.",
+    "Guards and cameras see in the outlined cone of light.",
     "Being seen raises the ALERT. Guards then hunt you.",
     "A guard on or next to your tile catches you.",
     "Every step costs ENERGY (more while carrying loot).",
@@ -62,7 +63,7 @@ class HelpScreen(Screen):
                   COLORS["accent"], (300, 44))
         self._draw_objective(surface, (40, 88, 416, 150))
         self._draw_controls(surface, (40, 250, 416, 220))
-        self._text_panel(surface, (40, 482, 416, 150), "Rules", RULES)
+        self._text_panel(surface, (40, 482, 416, 164), "Rules", RULES)
         self._text_panel(surface, (472, 88, 440, 150), "Modes", MODES)
         self._draw_alerts(surface, (472, 250, 440, 382))
         self._draw_legend(surface, (928, 88, 312, 544))
@@ -70,7 +71,7 @@ class HelpScreen(Screen):
 
     def _text_panel(self, surface, rect, title, lines):
         area = draw_panel(surface, rect, title)
-        draw_lines(surface, area, lines, COLORS["text"], 22, 13)
+        draw_lines(surface, area, lines, COLORS["text"], 20, 13)
 
     def _draw_objective(self, surface, rect):
         area = draw_panel(surface, rect, "Objective", "in this order", COLORS["gold"])

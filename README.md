@@ -64,7 +64,9 @@ reads the game (there is a test for that).
 
 | Part | What it is |
 |---|---|
-| 2.5D vault | Walls are raised blocks with a lit top and a shaded face. The vault is dark: guards' torches, cameras, loot and the thief carry light, and walls stop it. The logical grid is still 28 x 16 tiles. |
+| Isometric vault | The same 28 x 16 grid, seen from above and to one side (`gui/iso.py`). Floors are diamond tiles; walls, doors, racks and crates are solid boxes with a top and two sides. The vault is dark: torches, cameras, loot and the thief carry light, and walls stop it. |
+| Depth | Everything is drawn from the back of the building to the front, so a guard can walk behind a wall. Walls are cut low, and anyone hidden behind one still shows through faintly. |
+| Styles | Each vault gets one of four looks from its seed (Meridian Steel, Obsidian, Marble Bank, Emerald Archive). Wall blocks that stand alone in a room are shown as furniture; to the game they are still walls. |
 | Characters | The thief ("Cache", hood and cyan visor), guards and cameras are drawn by code and walk between tiles. |
 | Feedback | Particles, rings, floating "+$" labels, a "last seen" marker, screen shake, a glowing frame while the alert is raised. |
 | Story | A seven-panel comic-book introduction. It plays by itself on the **first launch only**; "Story" on the title screen replays it. Continue: Right / Enter / Space / click. Previous: Left. Skip: Esc. |
@@ -76,6 +78,11 @@ reads the game (there is a test for that).
 
 Extra keys: **M** mute / unmute anywhere, **I** story and **S** settings on the
 title screen. The pause menu has a Settings entry too.
+
+**Moving in the isometric view:** the grid's axes run along the diagonals of
+the screen, so **W** walks up-right, **D** down-right, **S** down-left and
+**A** up-left. A small compass on the map shows this while you play. The keys
+still send the same four actions to the game as before.
 
 ### Assets
 
@@ -221,6 +228,7 @@ algorithms/      BFS, DFS, Greedy, A*, graph and data structures
 ai/              Q-learning, thief agent, training, controller hooks
 ml/              learned heuristic: data, models, reports
 gui/             app.py, screens/, renderer, panels, widgets
+                 iso                                  the isometric point of view
                  theme, fx, sprites, backdrop, comic  the look (all drawn by code)
                  hud                                  shared in-mission display
                  audio, soundlab, settings            sound and saved options

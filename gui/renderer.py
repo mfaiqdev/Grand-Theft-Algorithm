@@ -2,14 +2,20 @@
 renderer.py - Draws ONE game world (the vault and everything in it).
 
 The renderer only READS the game; it never changes a rule, a position or a
-timer.  The logical grid stays exactly as the game defines it (28 x 16 tiles);
-only the way it is shown changed:
+timer.  The game is still a flat grid of 28 x 16 tiles.  What changed is the
+point of view: the grid is shown as an ISOMETRIC world (see gui/iso.py).
 
-    2.5D            walls are raised blocks: a lit top and a shaded front face
+    projection      every grid position is turned into a pixel by iso.project();
+                    nothing else knows the picture is not a flat board
+    volume          walls, doors, racks and crates are solid boxes with a top
+                    and two visible sides; characters stand on the floor
+    depth           everything is drawn from the back of the room to the front
+                    (in order of x + y), so a guard can walk behind a wall
+    see-through     walls are cut low, and whoever is hidden behind one is
+                    still shown faintly, so the thief is never lost
     lighting        the vault is dark; torches, cameras, loot and the thief
-                    carry light, and walls stop the light
-    characters      upright figures that walk between tiles
-    feedback        particles, rings, floating text, flashes and screen shake
+                    carry light, and walls stop it (rays are traced on the
+                    grid, then projected)
 
 The map is first drawn full size, then scaled into whatever rectangle a screen
 asks for, so the same code draws a large map or one of the four race maps:
@@ -35,51 +41,40 @@ from environment.game import (
     EVENT_SPOTTED_BY_CAMERA, EVENT_SPOTTED_BY_GUARD, EVENT_NEED_LOOT,
     EVENT_ESCAPED, EVENT_CAUGHT, EVENT_EXHAUSTED, EVENT_TIMEOUT,
 )
-from gui import fx, sprites
+from gui import fx, iso, sprites
 from gui.theme import COLORS, get_font, draw_text, mix_colors
 
 # ---------------------------------------------------------------------------
 # Sizes of the full-size map picture
 # ---------------------------------------------------------------------------
-TILE_SIZE = 40
+TILE_SIZE = 40                  # the size of an icon in the legend and of marks on a tile
 MAP_COLUMNS = 28
 MAP_ROWS = 16
 MAP_WIDTH = MAP_COLUMNS * TILE_SIZE            # 1120
 MAP_HEIGHT = MAP_ROWS * TILE_SIZE              # 640
-WALL_FACE = 14                  # height of the visible front of a wall
-FEET_OFFSET = 8                 # characters stand a little below the tile centre
+WALL_FACE = 14                  # (flat legend icons only)
 
 PATH_COLOR = COLORS["accent"]
-
-# Surface colours as they look in full light (the darkness is added later)
-FLOOR_A = (88, 100, 134)
-FLOOR_B = (94, 107, 142)
-FLOOR_SEAM = (62, 73, 104)
-RESTRICTED_A = (148, 70, 88)
-RESTRICTED_B = (156, 75, 94)
-RESTRICTED_SEAM = (112, 50, 66)
-# Walls are not darkened by the light map, so these are their final colours.
-WALL_TOP = (58, 72, 110)
-WALL_TOP_INNER = (50, 63, 99)
-WALL_TOP_LIGHT = (128, 148, 196)
-WALL_TOP_DARK = (32, 41, 68)
-WALL_FACE_TOP = (46, 54, 78)
-WALL_FACE_BOTTOM = (20, 25, 40)
-WALL_FACE_RIM = (96, 110, 146)
-NOTHING = (255, 0, 255)         # the see-through colour of the wall layer
+NOTHING = (255, 0, 255)
 
 # Light
 LIGHT_SCALE = 4                 # the light map is drawn 1/4 size, which blurs it nicely
 LIGHT_RAY_COUNT = 48            # more rays = smoother cone edge
-AMBIENT = (62, 70, 98)         # how much of the picture shows without any light
 GUARD_LIGHT_COLOR = (255, 226, 160)
 CAMERA_LIGHT_COLOR = (110, 215, 255)
 DANGER_LIGHT_COLOR = (255, 70, 60)
+LIGHT_REACH = iso.HALF_W * math.sqrt(2)        # map pixels (sideways) one tile of light covers
 
 DOOR_SLIDE_TIME = 0.45          # seconds a vault door takes to slide open or shut
 TOAST_TIME = 2.6
 PULSE_TIME = 0.6
 FLOAT_TIME = 1.2
+
+ITEM_SPRITES = {ITEM_KEY: "key", ITEM_GOLD: "gold", ITEM_GEM: "gem", ITEM_ENERGY: "energy"}
+ITEM_COLORS = {ITEM_KEY: COLORS["gold"], ITEM_GOLD: COLORS["gold"],
+               ITEM_GEM: COLORS["purple"], ITEM_ENERGY: COLORS["green"]}
+ITEM_LIGHTS = {ITEM_KEY: (150, 116, 40), ITEM_GOLD: (150, 116, 40),
+               ITEM_GEM: (104, 84, 170), ITEM_ENERGY: (40, 130, 96)}
 
 
 def facing_to_angle(facing):
@@ -261,9 +256,17 @@ class Renderer:
     def set_game(self, game):
         """Point the renderer at a (new) game, e.g. after a restart."""
         self.game = game
+        vault = game.vault
+        self.theme = iso.theme_index(vault.seed)
+        self.colors = iso.THEMES[self.theme]
+        self.theme_name = self.colors["name"]
         self._sight_grid_doors = None
         self._door_tiles = self._find_door_tiles()
-        self.static_layer = self._build_static_layer()
+        self._heights, self._kinds = self._measure_walls()
+        self._lamps = []                # [(grid x, grid y, colour)] lights fixed to walls
+        self._scenery = self._build_scenery()
+        self.static_layer = self._build_floor()
+        self._base_light = self._build_base_light()
         self.toasts = []            # [text, color, age]
         self.pulses = []            # expanding rings [x, y, color, age]
         self.floaters = []          # rising text [text, color, x, y, age]
@@ -285,141 +288,219 @@ class Renderer:
         self._trail = []            # where the thief has just been [x, y, age]
         self._alarm_mix = 0.0       # 0 = calm lighting, 1 = alarm lighting
         self._door_closed = {}      # door tile -> how far shut it is drawn (0 open .. 1 shut)
+        self._queue = []            # things to draw this frame, sorted by depth
+        self._cone_marks = []       # the outlines of the light cones, drawn on the floor
+        self._ghosts = []           # pictures to show faintly through walls
         self._loot_value = game.thief.loot_value
         self.snap_visuals()
 
     # ------------------------------------------------------------------
-    # Static background (floor, shadows, walls) is drawn once
+    # Reading the building.  All of this is worked out once per vault.
     # ------------------------------------------------------------------
+    def _solid(self, x, y):
+        """Is there a wall tile here?  (Outside the map counts as empty.)"""
+        vault = self.game.vault
+        return vault.in_bounds(x, y) and vault.is_wall(x, y)
+
     def _find_door_tiles(self):
         vault = self.game.vault
         return [(x, y) for y in range(vault.height) for x in range(vault.width)
                 if vault.tile_at(x, y) in (DOOR, LOCKED_DOOR, OPEN_DOOR)]
 
-    def _build_static_layer(self):
+    def _measure_walls(self):
+        """
+        How tall each wall tile is drawn, and what it is shown as.
+
+        The outer walls at the back are tall, the ones at the front are cut
+        low so they hide nothing.  A group of wall tiles that touches no outer
+        wall stands alone in a room: it is shown as furniture ("prop").  To the
+        game every one of them is simply a wall.
+        """
         vault = self.game.vault
-        layer = pygame.Surface(self.map_surface.get_size())
-        layer.fill((10, 13, 22))
-        for y in range(vault.height):
-            for x in range(vault.width):
-                if not vault.is_wall(x, y):
-                    self._draw_floor_tile(layer, self._tile_rect(x, y), x, y,
-                                          vault.is_restricted(x, y))
-        self._add_restricted_tape(layer, vault)
-        self._add_wall_shadows(layer, vault)
-        # The walls live on their own layer, drawn after the lighting, so the
-        # building keeps its shape in the dark and light stops cleanly at walls.
-        walls = pygame.Surface(self.map_surface.get_size())
-        walls.fill(NOTHING)
-        for y in range(vault.height):
-            for x in range(vault.width):
-                if vault.is_wall(x, y):
-                    self._draw_wall_tile(walls, self._tile_rect(x, y), vault, x, y)
-        walls.set_colorkey(NOTHING, pygame.RLEACCEL)
-        self.wall_layer = walls
-        return layer
+        walls = {(x, y) for y in range(vault.height) for x in range(vault.width)
+                 if vault.is_wall(x, y)}
+        links = walls | set(self._door_tiles)    # a doorway joins the two walls beside it
+        joined = set()                  # tiles connected to the outer walls
+        frontier = [tile for tile in walls
+                    if tile[0] in (0, vault.width - 1) or tile[1] in (0, vault.height - 1)]
+        joined.update(frontier)
+        while frontier:
+            x, y = frontier.pop()
+            for neighbour in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if neighbour in links and neighbour not in joined:
+                    joined.add(neighbour)
+                    frontier.append(neighbour)
+        heights, kinds = {}, {}
+        for x, y in walls:
+            if (x, y) not in joined:
+                kinds[(x, y)] = "prop"
+                heights[(x, y)] = 14            # low enough that its neighbours show their sides
+            elif x == 0 or y == 0:
+                kinds[(x, y)] = "far"
+                heights[(x, y)] = iso.HEIGHT_FAR
+            elif x == vault.width - 1 or y == vault.height - 1:
+                kinds[(x, y)] = "near"
+                heights[(x, y)] = iso.HEIGHT_NEAR
+            else:
+                kinds[(x, y)] = "wall"
+                heights[(x, y)] = iso.HEIGHT_WALL
+        return heights, kinds
 
     @staticmethod
     def _tile_noise(x, y):
         """A fixed pseudo-random number 0..255 for a tile (same every time)."""
         return ((x * 73856093) ^ (y * 19349663) ^ 0x5bd1e995) >> 3 & 255
 
-    def _draw_floor_tile(self, layer, rect, x, y, restricted):
-        noise = self._tile_noise(x, y)
-        if restricted:
-            base = RESTRICTED_A if (x + y) % 2 == 0 else RESTRICTED_B
-            seam = RESTRICTED_SEAM
-        else:
-            base = FLOOR_A if (x + y) % 2 == 0 else FLOOR_B
-            seam = FLOOR_SEAM
-        shade = (noise % 7) - 3
-        pygame.draw.rect(layer, tuple(max(0, c + shade) for c in base), rect)
-        pygame.draw.line(layer, seam, rect.topleft, (rect.right - 1, rect.y))
-        pygame.draw.line(layer, seam, rect.topleft, (rect.x, rect.bottom - 1))
-        light = tuple(min(255, c + 12) for c in base)
-        pygame.draw.line(layer, light, (rect.x + 1, rect.y + 1), (rect.right - 2, rect.y + 1))
-        if restricted:
-            old_clip = layer.get_clip()
-            layer.set_clip(rect)
-            for offset in range(8, TILE_SIZE * 2, 16):          # faint warning stripes
-                pygame.draw.line(layer, RESTRICTED_SEAM, (rect.x + offset, rect.y),
-                                 (rect.x, rect.y + offset), 2)
-            layer.set_clip(old_clip)
-        elif noise % 19 == 0:                                   # a floor vent
-            vent = pygame.Rect(rect.x + 11, rect.y + 13, 18, 14)
-            pygame.draw.rect(layer, (34, 42, 62), vent, border_radius=2)
-            for row in range(3):
-                pygame.draw.line(layer, (84, 96, 126), (vent.x + 3, vent.y + 3 + row * 4),
-                                 (vent.right - 4, vent.y + 3 + row * 4))
-        elif noise % 23 == 0:                                   # four floor bolts
-            for dx, dy in ((7, 7), (32, 7), (7, 32), (32, 32)):
-                layer.set_at((rect.x + dx, rect.y + dy), (120, 134, 166))
+    def _build_scenery(self):
+        """
+        Every wall and piece of furniture as a picture with a depth, sorted
+        from the back of the building to the front.
+        Entries: (depth, order, picture, second picture or None, position).
+        """
+        vault = self.game.vault
+        heights = self._heights
+        beside_vault_door = set()
+        for x, y in self._door_tiles:
+            if vault.tile_at(x, y) in (LOCKED_DOOR, OPEN_DOOR):
+                beside_vault_door.update(((x - 1, y), (x, y - 1)))
+        scenery = []
+        for (x, y), kind in self._kinds.items():
+            noise = self._tile_noise(x, y)
+            if kind == "prop":
+                everything = (True, True, True, True)
+                first = iso.prop_sprite(self.theme, everything, noise, False)
+                second = iso.prop_sprite(self.theme, everything, noise, True)
+                scenery.append((iso.depth_of(x, y) + 1.0, len(scenery), first.surface,
+                                second.surface if second is not first else None,
+                                first.position(x, y)))
+                continue
+            height = heights[(x, y)]
+            lower_south = heights.get((x, y + 1), 0) < height
+            lower_east = heights.get((x + 1, y), 0) < height
+            sides = (heights.get((x, y - 1), 0) != height, lower_south,
+                     heights.get((x - 1, y), 0) != height, lower_east)
+            south_floor = lower_south and not self._solid(x, y + 1) and vault.in_bounds(x, y + 1)
+            east_floor = lower_east and not self._solid(x + 1, y) and vault.in_bounds(x + 1, y)
+            feature = None
+            if kind != "near" and (south_floor or east_floor):
+                if (x, y) in beside_vault_door:
+                    feature = "terminal"
+                elif noise % 7 == 0:
+                    feature = "lamp"
+                    lit = (x + 0.5, y + 1.4) if south_floor else (x + 1.4, y + 0.5)
+                    self._lamps.append((lit[0], lit[1], self.colors["lamp"]))
+                elif noise % 5 == 0:
+                    feature = "stripe"
+            sprite = iso.wall_sprite(self.theme, height, sides, noise % 6, feature)
+            scenery.append((iso.depth_of(x, y) + 1.0, len(scenery), sprite.surface, None,
+                            sprite.position(x, y)))
+        scenery.sort()
+        return scenery
 
-    def _add_restricted_tape(self, layer, vault):
-        """A dashed warning line where a restricted zone meets normal floor."""
-        tape = (232, 96, 84)
+    def _build_floor(self):
+        """The floor of the whole vault as one picture (painted once)."""
+        vault = self.game.vault
+        colors = self.colors
+        layer = pygame.Surface(self.map_surface.get_size())
+        self._paint_surroundings(layer, vault)
+        shadows = pygame.Surface(layer.get_size(), pygame.SRCALPHA)
+        for y in range(vault.height):
+            for x in range(vault.width):
+                corners = iso.diamond(x, y)
+                if vault.is_wall(x, y):
+                    pygame.draw.polygon(layer, (14, 18, 30), corners)
+                    continue
+                restricted = vault.is_restricted(x, y)
+                pair = colors["restricted"] if restricted else colors["floor"]
+                seam = colors["restricted_seam"] if restricted else colors["seam"]
+                noise = self._tile_noise(x, y)
+                shade = (noise % 7) - 3
+                base = tuple(max(0, c + shade) for c in pair[(x + y) % 2])
+                pygame.draw.polygon(layer, base, corners)
+                pygame.draw.polygon(layer, seam, corners, 1)
+                pygame.draw.line(layer, tuple(min(255, c + 16) for c in base),
+                                 iso.project(x + 0.06, y + 0.06), iso.project(x + 0.94, y + 0.06))
+                if restricted:
+                    for step in (0.3, 0.7):                      # faint warning stripes
+                        pygame.draw.line(layer, seam, iso.project(x + step, y + 0.08),
+                                         iso.project(x + 0.08, y + step))
+                elif noise % 19 == 0:                            # a floor grate
+                    pygame.draw.polygon(layer, tuple(max(0, c - 34) for c in base),
+                                        iso.diamond(x, y, 0, 0.28))
+                    pygame.draw.polygon(layer, seam, iso.diamond(x, y, 0, 0.28), 1)
+                if vault.tile_at(x, y) == DOOR:                  # the threshold of a doorway
+                    pygame.draw.polygon(layer, tuple(min(255, c + 22) for c in base),
+                                        iso.diamond(x, y, 0, 0.2))
+                # shadows the walls throw onto this tile
+                west = self._heights.get((x - 1, y), 0)
+                north = self._heights.get((x, y - 1), 0)
+                if west:
+                    reach = min(0.75, 0.2 + west / 60.0)
+                    pygame.draw.polygon(shadows, (0, 0, 0, 96), [
+                        iso.project(x, y), iso.project(x + reach, y),
+                        iso.project(x + reach, y + 1), iso.project(x, y + 1)])
+                if north:
+                    reach = min(0.6, 0.14 + north / 90.0)
+                    pygame.draw.polygon(shadows, (0, 0, 0, 62), [
+                        iso.project(x, y), iso.project(x + 1, y),
+                        iso.project(x + 1, y + reach), iso.project(x, y + reach)])
+        layer.blit(fx.soften(shadows, 3), (0, 0))
+        self._add_trip_lines(layer, vault)
+        return layer
+
+    def _paint_surroundings(self, layer, vault):
+        """
+        What the building stands on: a dark table with a faint grid, and a
+        thick slab under the floor, so the vault reads as a solid model.
+        (Colours are bright here because the light map darkens them later.)
+        """
+        size = layer.get_size()
+        layer.blit(fx.vertical_gradient(size, (34, 44, 78), (12, 16, 30)), (0, 0))
+        grid = (52, 68, 112)
+        for index in range(-24, vault.width + 25, 2):             # the table's grid
+            pygame.draw.line(layer, grid, iso.project(index, -24), iso.project(index, 44))
+            pygame.draw.line(layer, grid, iso.project(-24, index), iso.project(52, index))
+        width, height, slab = vault.width, vault.height, 18
+        left, bottom, right = iso.project(0, height), iso.project(width, height), iso.project(width, 0)
+        glow = pygame.Surface(size, pygame.SRCALPHA)               # light spilling from under it
+        pygame.draw.polygon(glow, self.colors["trim"] + (70,), [
+            iso.project(-1.2, -1.2), iso.project(width + 1.2, -1.2),
+            iso.project(width + 1.2, height + 1.2), iso.project(-1.2, height + 1.2)])
+        layer.blit(fx.soften(glow, 10), (0, slab))
+        pygame.draw.polygon(layer, (56, 66, 100), [left, bottom, (bottom[0], bottom[1] + slab),
+                                                   (left[0], left[1] + slab)])
+        pygame.draw.polygon(layer, (34, 42, 70), [bottom, right, (right[0], right[1] + slab),
+                                                  (bottom[0], bottom[1] + slab)])
+        pygame.draw.line(layer, self.colors["trim"], (left[0], left[1] + slab - 3),
+                         (bottom[0], bottom[1] + slab - 3))
+        pygame.draw.line(layer, mix_colors(self.colors["trim"], (0, 0, 0), 0.4),
+                         (bottom[0], bottom[1] + slab - 3), (right[0], right[1] + slab - 3))
+
+    def _add_trip_lines(self, layer, vault):
+        """A red laser line on the floor where a restricted zone begins."""
         for y in range(vault.height):
             for x in range(vault.width):
                 if vault.is_wall(x, y) or not vault.is_restricted(x, y):
                     continue
-                rect = self._tile_rect(x, y)
-                edges = (((x, y - 1), rect.topleft, rect.topright),
-                         ((x, y + 1), rect.bottomleft, rect.bottomright),
-                         ((x - 1, y), rect.topleft, rect.bottomleft),
-                         ((x + 1, y), rect.topright, rect.bottomright))
+                edges = (((x, y - 1), (x, y), (x + 1, y)), ((x, y + 1), (x, y + 1), (x + 1, y + 1)),
+                         ((x - 1, y), (x, y), (x, y + 1)), ((x + 1, y), (x + 1, y), (x + 1, y + 1)))
                 for (nx, ny), start, end in edges:
-                    if vault.is_wall(nx, ny) or vault.is_restricted(nx, ny):
+                    if (not vault.in_bounds(nx, ny) or vault.is_wall(nx, ny)
+                            or vault.is_restricted(nx, ny)):
                         continue
-                    for step in range(0, TILE_SIZE, 10):
-                        a = (start[0] + (end[0] - start[0]) * step / TILE_SIZE,
-                             start[1] + (end[1] - start[1]) * step / TILE_SIZE)
-                        b = (start[0] + (end[0] - start[0]) * (step + 6) / TILE_SIZE,
-                             start[1] + (end[1] - start[1]) * (step + 6) / TILE_SIZE)
-                        pygame.draw.line(layer, tape, a, b, 2)
+                    a, b = iso.project(*start), iso.project(*end)
+                    pygame.draw.line(layer, (120, 30, 36), a, b, 3)
+                    pygame.draw.line(layer, (255, 110, 100), a, b, 1)
+                    for point in (a, b):                         # the emitters
+                        pygame.draw.circle(layer, (255, 190, 170), (int(point[0]), int(point[1])), 2)
 
-    def _add_wall_shadows(self, layer, vault):
-        """Soft shadows on the floor below and beside walls give the map depth."""
-        depth = 18
-        shade_down = pygame.Surface((TILE_SIZE, depth), pygame.SRCALPHA)
-        for row in range(depth):
-            pygame.draw.line(shade_down, (0, 0, 0, int(150 * (1 - row / depth) ** 2)),
-                             (0, row), (TILE_SIZE, row))
-        shade_right = pygame.Surface((12, TILE_SIZE), pygame.SRCALPHA)
-        for column in range(12):
-            pygame.draw.line(shade_right, (0, 0, 0, int(100 * (1 - column / 12) ** 2)),
-                             (column, 0), (column, TILE_SIZE))
-        for y in range(vault.height):
-            for x in range(vault.width):
-                if vault.is_wall(x, y):
-                    continue
-                if vault.is_wall(x, y - 1):
-                    layer.blit(shade_down, (x * TILE_SIZE, y * TILE_SIZE + WALL_FACE))
-                if vault.is_wall(x - 1, y):
-                    layer.blit(shade_right, (x * TILE_SIZE, y * TILE_SIZE))
-
-    def _draw_wall_tile(self, layer, rect, vault, x, y):
-        """A raised block: its top, and (if open floor lies below) its front face."""
-        pygame.draw.rect(layer, WALL_TOP, rect)
-        inner = rect.inflate(-10, -10)
-        pygame.draw.rect(layer, WALL_TOP_INNER, inner, border_radius=2)
-        if not vault.is_wall(x, y - 1):
-            pygame.draw.rect(layer, WALL_TOP_LIGHT, (rect.x, rect.y, rect.width, 2))
-        if not vault.is_wall(x - 1, y):
-            pygame.draw.rect(layer, WALL_TOP_LIGHT, (rect.x, rect.y, 2, rect.height))
-        if not vault.is_wall(x + 1, y):
-            pygame.draw.rect(layer, WALL_TOP_DARK, (rect.right - 2, rect.y, 2, rect.height))
-        if not vault.is_wall(x, y + 1) and y + 1 < vault.height:
-            face = pygame.Rect(rect.x, rect.bottom, rect.width, WALL_FACE)
-            layer.blit(fx.vertical_gradient(face.size, WALL_FACE_TOP, WALL_FACE_BOTTOM), face)
-            pygame.draw.line(layer, WALL_FACE_RIM, face.topleft, (face.right - 1, face.y))
-            pygame.draw.line(layer, (8, 10, 18), (face.x, face.bottom - 1),
-                             (face.right - 1, face.bottom - 1))
-            if self._tile_noise(x, y) % 3 == 0:                 # a panel seam
-                pygame.draw.line(layer, (30, 36, 56), (face.x, face.y + 2),
-                                 (face.x, face.bottom - 2))
-        elif vault.is_wall(x, y + 1):
-            pygame.draw.line(layer, WALL_TOP_INNER, (rect.x + 2, rect.bottom - 1),
-                             (rect.right - 3, rect.bottom - 1))
+    def _build_base_light(self):
+        """The light that never changes: the dim room and the lamps on the walls."""
+        base = pygame.Surface(self._lightmap.get_size())
+        base.fill(self.colors["ambient"])
+        for x, y, color in self._lamps:
+            self._add_light((x, y), 2.3, tuple(int(c * 0.5) for c in color), base)
+        return base
 
     # ------------------------------------------------------------------
     # Smooth movement: sprites walk toward their real tile position
@@ -608,8 +689,8 @@ class Renderer:
         """A ring, a flash of light, sparks and a small rising label on a tile."""
         self._pulse(tile, color)
         self.bursts.append([tile[0], tile[1], color, 0.0])
-        self.particles.emit(self._pixel_center(*tile), color, sparks, speed=150, life=0.7,
-                            size=5, gravity=120)
+        self.particles.emit(iso.tile_center(tile[0], tile[1], 22), color, sparks, speed=150,
+                            life=0.7, size=5, gravity=160)
         if text:
             self.floaters.append([text, color, tile[0], tile[1], 0.0])
 
@@ -652,48 +733,78 @@ class Renderer:
         surface.blit(self.static_layer, (0, 0))
         self._draw_exit(surface)
         self._draw_lights(surface)              # the darkness, and the light in it
-        surface.blit(self.wall_layer, (0, 0))
-        self._draw_doors(surface)
+        # marks lying on the floor
         self._draw_trail(surface)
         self._draw_search(surface)
         self._draw_last_seen(surface)
-        self._draw_items(surface)
-        self._draw_cameras(surface)
         self._draw_thief_glow(surface)
+        # everything that stands up, from the back of the building to the front
+        self._queue = []
+        self._ghosts = []
+        self._queue_doors()
+        self._queue_items()
+        self._queue_cameras()
+        self._queue_exit_sign()
         self._draw_guards(surface)
         self._draw_thief(surface)
+        self._draw_in_depth_order(surface)
+        self._draw_ghosts(surface)
+        # effects in the air
         self._draw_alert_bubbles(surface)
         self._draw_pulses(surface)
         self.particles.draw(surface)
         self._draw_floaters(surface)
 
     def _tile_rect(self, x, y):
-        return pygame.Rect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE)
+        """The smallest rectangle around the diamond of tile (x, y)."""
+        left = iso.project(x, y + 1)[0]
+        top = iso.project(x, y)[1]
+        return pygame.Rect(int(left), int(top), iso.TILE_W, iso.TILE_H)
 
     def _pixel_center(self, x, y):
-        return (int(x * TILE_SIZE + TILE_SIZE / 2), int(y * TILE_SIZE + TILE_SIZE / 2))
+        """The middle of tile (x, y) on the map picture (x and y may be fractions)."""
+        return iso.tile_center(x, y)
 
     def _detailed(self):
         """False on the small race maps, where small text would be unreadable."""
         return self._view_scale > 0.55
 
+    def _later(self, depth, draw):
+        """Ask for something to be drawn at this depth (see _draw_in_depth_order)."""
+        self._queue.append((depth, 100000 + len(self._queue), draw, None, None))
+
+    def _draw_in_depth_order(self, surface):
+        """
+        Far things first, near things last, so near things cover far ones.
+        Walls and furniture are pictures; everything else is a small function.
+        """
+        blink = int(self.time * 1.6)
+        for _depth, order, first, second, position in sorted(self._scenery + self._queue):
+            if position is None:
+                first(surface)
+            elif second is not None and (blink + order) % 2:
+                surface.blit(second, position)
+            else:
+                surface.blit(first, position)
+
+    # ------------------------------------------------------------------
+    # Marks on the floor
+    # ------------------------------------------------------------------
     def _draw_search(self, surface):
         """Search results: expanded tiles, waiting tiles and the planned path."""
         if self.explored_tiles or self.frontier_tiles:
             shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
             for x, y in self.explored_tiles:
-                pygame.draw.rect(shade, (168, 140, 255, 84), self._tile_rect(x, y).inflate(-6, -6),
-                                 border_radius=6)
+                pygame.draw.polygon(shade, (168, 140, 255, 96), iso.diamond(x, y, 0, 0.1))
             beat = 150 + int(90 * math.sin(self.time * 8))
             for x, y in self.frontier_tiles:
-                pygame.draw.rect(shade, (255, 158, 54, beat), self._tile_rect(x, y).inflate(-8, -8),
-                                 3, border_radius=6)
+                pygame.draw.polygon(shade, (255, 158, 54, beat), iso.diamond(x, y, 0, 0.14), 3)
             surface.blit(shade, (0, 0))
         if len(self.path_tiles) > 1:
-            points = [self._pixel_center(x, y) for x, y in self.path_tiles]
+            points = [iso.tile_center(x, y) for x, y in self.path_tiles]
             color = self.path_color
-            wide = 5 if self._detailed() else 9
-            pygame.draw.lines(surface, mix_colors(color, (0, 0, 0), 0.55), False, points, wide + 6)
+            wide = 4 if self._detailed() else 8
+            pygame.draw.lines(surface, mix_colors(color, (0, 0, 0), 0.55), False, points, wide + 5)
             pygame.draw.lines(surface, color, False, points, wide)
             pygame.draw.lines(surface, mix_colors(color, (255, 255, 255), 0.6), False, points,
                               max(1, wide // 3))
@@ -706,127 +817,189 @@ class Renderer:
                 part = along - whole
                 dot = (a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part)
                 pygame.draw.circle(surface, (255, 255, 255), dot, wide // 2 + 1)
-            fx.blit_glow(surface, points[-1], 22, color, 150)
-            pygame.draw.circle(surface, color, points[-1], 13, 4)
-
-    def _draw_doors(self, surface):
-        vault = self.game.vault
-        relocked = self.game.relocked_doors
-        for x, y in self._door_tiles:
-            tile = vault.tile_at(x, y)
-            rect = self._tile_rect(x, y)
-            # A door in a horizontal wall has walls to its left and right.
-            horizontal = vault.is_wall(x - 1, y) and vault.is_wall(x + 1, y)
-            ratio = None
-            if tile == LOCKED_DOOR and (x, y) in relocked:
-                ratio = relocked[(x, y)] / float(DOOR_LOCK_TICKS)
-            draw_door(surface, rect, horizontal, tile, self.time, ratio,
-                      self._door_closed.get((x, y)))
+            end = self.path_tiles[-1]
+            pygame.draw.polygon(surface, color, iso.diamond(end[0], end[1], 0, 0.12), 3)
 
     def _draw_exit(self, surface):
-        exit_x, exit_y = self.game.vault.exit_pos
+        """The exit: a lit pad on the floor (its sign is drawn with the scenery)."""
+        x, y = self.game.vault.exit_pos
         active = self.game.thief.loot_count >= REQUIRED_LOOT
-        pulse = (math.sin(self.time * 3.0) + 1) / 2
-        draw_exit(surface, self._tile_rect(exit_x, exit_y), active, pulse, self.time)
+        base = COLORS["green"] if active else (70, 110, 98)
+        pygame.draw.polygon(surface, mix_colors((20, 40, 40), base, 0.75 if active else 0.4),
+                            iso.diamond(x, y, 0, 0.08))
+        pygame.draw.polygon(surface, mix_colors(base, (255, 255, 255), 0.5),
+                            iso.diamond(x, y, 0, 0.08), 2)
+        if active:                                               # arrows running across the pad
+            shift = (self.time * 1.4) % 0.3
+            for step in (0.2, 0.5):
+                a = iso.project(x + step + shift, y + 0.25)
+                b = iso.project(x + step + shift + 0.12, y + 0.5)
+                c = iso.project(x + step + shift, y + 0.75)
+                pygame.draw.lines(surface, (230, 255, 240), False, [a, b, c], 2)
 
-    def _draw_items(self, surface):
-        for (x, y), kind in self.game.vault.items.items():
-            cx, cy = self._pixel_center(x, y)
-            bob = math.sin(self.time * 3.0 + x * 0.9 + y * 1.7) * 2.5
-            shadow = pygame.Rect(0, 0, 22 - int(bob), 7)
-            shadow.center = (cx, cy + 14)
-            pygame.draw.ellipse(surface, (8, 10, 18), shadow)
-            color = {ITEM_KEY: COLORS["gold"], ITEM_GOLD: COLORS["gold"],
-                     ITEM_GEM: COLORS["purple"], ITEM_ENERGY: COLORS["green"]}.get(kind)
-            if color is None:
-                continue
-            fx.blit_glow(surface, (cx, cy), 26, color, 60)
-            picture = sprites.item({ITEM_KEY: "key", ITEM_GOLD: "gold", ITEM_GEM: "gem",
-                                    ITEM_ENERGY: "energy"}[kind])
-            surface.blit(picture, picture.get_rect(center=(cx, int(cy - 3 + bob))))
-            twinkle = math.sin(self.time * 4.0 + x * 2.3 + y * 1.1)
-            if twinkle > 0.55 and kind != ITEM_ENERGY:           # a glint
-                size = int(3 + 7 * (twinkle - 0.55) / 0.45)
-                sx, sy = cx + 8, int(cy - 12 + bob)
-                pygame.draw.line(surface, (255, 255, 255), (sx - size, sy), (sx + size, sy), 2)
-                pygame.draw.line(surface, (255, 255, 255), (sx, sy - size), (sx, sy + size), 2)
+    def _queue_exit_sign(self):
+        x, y = self.game.vault.exit_pos
+        active = self.game.thief.loot_count >= REQUIRED_LOOT
+
+        def draw(surface):
+            color = COLORS["green"] if active else (90, 130, 118)
+            bob = math.sin(self.time * 2.4) * 2 if active else 0
+            cx, cy = iso.tile_center(x, y, 46 + bob)
+            if active:
+                fx.blit_glow(surface, (cx, cy), 30, color, 110)
+            plate = pygame.Rect(0, 0, 44, 18)
+            plate.center = (cx, cy)
+            pygame.draw.rect(surface, (8, 26, 22), plate, border_radius=4)
+            pygame.draw.rect(surface, color, plate, 2, border_radius=4)
+            draw_text(surface, "EXIT", get_font(13, True), color, plate.center, "center")
+            foot = iso.tile_center(x, y)
+            pygame.draw.line(surface, mix_colors((8, 26, 22), color, 0.5), (cx, plate.bottom),
+                             (foot[0], foot[1] - 4), 1)
+
+        self._later(iso.depth_of(x, y) + 1.4, draw)
+
+    def _draw_trail(self, surface):
+        """Fading marks where the thief has just walked."""
+        for x, y, age in self._trail:
+            fade = 1 - age / 1.4
+            cx, cy = iso.tile_center(x, y)
+            mark = pygame.Rect(0, 0, int(4 + 8 * fade), int(2 + 4 * fade))
+            mark.center = (cx, cy + 2)
+            pygame.draw.ellipse(surface, mix_colors((20, 30, 46), COLORS["accent"], fade * 0.6), mark)
+
+    def _draw_last_seen(self, surface):
+        """A marker on the tile where security last saw the thief."""
+        tile = self.game.last_known_pos
+        if tile is None or self.game.alert_level == ALERT_CALM:
+            return
+        beat = (self.time * 1.6) % 1.0
+        color = COLORS["red"] if self.game.alert_level == ALERT_ALARM else COLORS["orange"]
+        ring = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        grow = 0.5 * beat
+        outer = [iso.project(tile[0] - grow, tile[1] - grow), iso.project(tile[0] + 1 + grow, tile[1] - grow),
+                 iso.project(tile[0] + 1 + grow, tile[1] + 1 + grow),
+                 iso.project(tile[0] - grow, tile[1] + 1 + grow)]
+        pygame.draw.polygon(ring, color + (int(230 * (1 - beat)),), outer, 3)
+        area = pygame.Rect(0, 0, 160, 90)
+        area.center = iso.tile_center(*tile)
+        area = area.clip(surface.get_rect())
+        surface.blit(ring, area.topleft, area)
+        pygame.draw.polygon(surface, color, iso.diamond(tile[0], tile[1], 0, 0.06), 2)
+        if self._detailed():
+            cx, cy = iso.tile_center(*tile)
+            draw_text(surface, "LAST SEEN", get_font(13, True), color, (cx, cy - 16), "midbottom",
+                      shadow=(0, 0, 0))
+
+    def _draw_thief_glow(self, surface):
+        """A cool pool of light under the thief so they stand out in the dark."""
+        vx, vy = self.visual_positions["thief"]
+        cx, cy = iso.tile_center(vx, vy)
+        pool = fx.remember(("thief_pool",), lambda: pygame.transform.smoothscale(
+            fx.glow(40, COLORS["accent"], 90), (88, 44)))
+        surface.blit(pool, (cx - 44, cy - 20))
+
+    def _draw_debug_tiles(self, surface):
+        """Press F1 to see the exact tiles the game uses for detection."""
+        debug = pygame.Surface(self.map_surface.get_size(), pygame.SRCALPHA)
+        for camera in self.game.security.cameras:
+            for x, y in camera.visible_tiles:
+                pygame.draw.polygon(debug, (56, 214, 255, 150), iso.diamond(x, y, 0, 0.06), 2)
+        for guard in self.game.security.guards:
+            for x, y in guard.visible_tiles:
+                pygame.draw.polygon(debug, (255, 200, 64, 170), iso.diamond(x, y, 0, 0.16), 2)
+        surface.blit(debug, (0, 0))
 
     # ------------------------------------------------------------------
-    # Light.  A small "light map" starts as the ambient colour, every light is
-    # added to it, and the result is multiplied over the picture: places no
-    # light reaches stay dark.  Cones are traced with rays so walls stop them.
+    # Light.  A small "light map" starts as the dim room, every light is added
+    # to it, and the result is multiplied over the floor: places no light
+    # reaches stay dark.  Cones are traced on the GRID with rays, so walls stop
+    # them exactly where the game says, and only then projected.
     # ------------------------------------------------------------------
     def _draw_lights(self, surface):
         game = self.game
         lightmap = self._lightmap
-        alarm = self._alarm_mix
-        beat = 0.5 + 0.5 * math.sin(self.time * (9 if game.alert_level == ALERT_ALARM else 3))
-        ambient = mix_colors(AMBIENT, (112, 56, 64), alarm * (0.25 + 0.25 * beat))
-        lightmap.fill(ambient)
+        self._cone_marks = []
+        lightmap.blit(self._base_light, (0, 0))
+        if self._alarm_mix > 0.02:                                # the alarm reddens the room
+            beat = 0.5 + 0.5 * math.sin(self.time * (9 if game.alert_level == ALERT_ALARM else 3))
+            red = int(46 * self._alarm_mix * (0.5 + 0.5 * beat))
+            lightmap.fill((red, red // 8, red // 6), special_flags=pygame.BLEND_RGB_ADD)
 
         for (x, y), kind in game.vault.items.items():
-            color = {ITEM_KEY: (150, 116, 40), ITEM_GOLD: (150, 116, 40),
-                     ITEM_GEM: (104, 84, 170), ITEM_ENERGY: (40, 130, 96)}.get(kind)
-            if color:
-                self._add_light(self._pixel_center(x, y), 62, color)
+            if kind in ITEM_LIGHTS:
+                self._add_light((x + 0.5, y + 0.5), 1.5, ITEM_LIGHTS[kind])
         vault = game.vault
         for x, y in self._door_tiles:
             tile = vault.tile_at(x, y)
             if tile == LOCKED_DOOR:
-                self._add_light(self._pixel_center(x, y), 52, (150, 50, 50))
+                self._add_light((x + 0.5, y + 0.5), 1.4, (150, 50, 50))
             elif tile == OPEN_DOOR:
-                self._add_light(self._pixel_center(x, y), 52, (40, 120, 96))
+                self._add_light((x + 0.5, y + 0.5), 1.4, (40, 120, 96))
         exit_active = game.thief.loot_count >= REQUIRED_LOOT
-        self._add_light(self._pixel_center(*vault.exit_pos), 84 if exit_active else 56,
+        ex, ey = vault.exit_pos
+        self._add_light((ex + 0.5, ey + 0.5), 2.2 if exit_active else 1.4,
                         (56, 170, 124) if exit_active else (30, 80, 64))
 
         for index, camera in enumerate(game.security.cameras):
             name = ("camera", index)
-            origin = self._pixel_center(camera.x, camera.y)
+            origin = (camera.x + 0.5, camera.y + 0.5)
             color = mix_colors(CAMERA_LIGHT_COLOR, DANGER_LIGHT_COLOR, self.light_tones[name])
             self._add_cone(name, origin, self.visual_angles[name], CAMERA_VIEW_RANGE, color, 0.95)
-            self._add_light(origin, 44, mix_colors((0, 0, 0), color, 0.6))
+            self._add_light(origin, 1.1, mix_colors((0, 0, 0), color, 0.6))
 
         for index, _guard in enumerate(game.security.guards):
             name = ("guard", index)
             vx, vy = self.visual_positions[name]
-            origin = self._pixel_center(vx, vy)
+            origin = (vx + 0.5, vy + 0.5)
             color = mix_colors(GUARD_LIGHT_COLOR, DANGER_LIGHT_COLOR, self.light_tones[name])
             self._add_cone(name, origin, self.visual_angles[name], GUARD_VIEW_RANGE, color, 0.9)
-            self._add_light(origin, 58, mix_colors((0, 0, 0), color, 0.62))
+            self._add_light(origin, 1.4, mix_colors((0, 0, 0), color, 0.62))
 
         vx, vy = self.visual_positions["thief"]
-        self._add_light(self._pixel_center(vx, vy), 118, (96, 140, 168))
+        self._add_light((vx + 0.5, vy + 0.5), 2.9, (96, 140, 168))
         for x, y, color, age in self.bursts:                      # a pick-up flashes
             fade = 1 - age / 0.5
-            self._add_light(self._pixel_center(x, y), 150, mix_colors((0, 0, 0), color, fade))
+            self._add_light((x + 0.5, y + 0.5), 3.6, mix_colors((0, 0, 0), color, fade))
 
         pygame.transform.smoothscale(lightmap, self._lightmap_full.get_size(), self._lightmap_full)
         surface.blit(self._lightmap_full, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+        for mark, position in self._cone_marks:                   # where guards and cameras see
+            surface.blit(mark, position)
         if self.show_debug_tiles:
             self._draw_debug_tiles(surface)
 
-    def _light_picture(self, radius, color):
-        """A round light for the light map: bright in the middle, black at the rim."""
-        key = ("light", radius, tuple(c // 6 for c in color))
+    @staticmethod
+    def _light_size(radius):
+        """Half width and half height (light-map pixels) of a light 'radius' tiles wide."""
+        half_width = max(3, int(radius * LIGHT_REACH / LIGHT_SCALE))
+        return half_width, max(2, half_width // 2)
+
+    @staticmethod
+    def _light_picture(half_width, half_height, color):
+        """
+        A light for the light map: bright in the middle, black at the rim.  A
+        round pool of light on the floor looks like a flat oval from this angle.
+        """
+        key = ("iso_light", half_width, half_height, tuple(c // 6 for c in color))
 
         def build():
-            picture = pygame.Surface((radius * 2, radius * 2))
-            for step in range(radius):
-                ring = radius - step
-                fade = (step / radius) ** 1.5
+            picture = pygame.Surface((half_width * 2, half_width * 2))
+            for step in range(half_width):
+                fade = (step / half_width) ** 1.5
                 pygame.draw.circle(picture, tuple(int(c * fade) for c in color),
-                                   (radius, radius), ring)
-            return picture
+                                   (half_width, half_width), half_width - step)
+            return pygame.transform.smoothscale(picture, (half_width * 2, half_height * 2))
 
         return fx.remember(key, build)
 
-    def _add_light(self, origin, radius, color):
-        """Add a round light (sizes in map pixels) to the light map."""
-        small = max(3, radius // LIGHT_SCALE)
-        self._lightmap.blit(self._light_picture(small, color),
-                            (origin[0] // LIGHT_SCALE - small, origin[1] // LIGHT_SCALE - small),
-                            special_flags=pygame.BLEND_RGB_ADD)
+    def _add_light(self, position, radius, color, target=None):
+        """Add a pool of light at a grid position (radius in tiles) to the light map."""
+        half_width, half_height = self._light_size(radius)
+        px, py = iso.project(position[0], position[1])
+        (target or self._lightmap).blit(
+            self._light_picture(half_width, half_height, color),
+            (int(px / LIGHT_SCALE) - half_width, int(py / LIGHT_SCALE) - half_height),
+            special_flags=pygame.BLEND_RGB_ADD)
 
     def _add_cone(self, name, origin, angle, view_range, color, strength):
         """
@@ -835,47 +1008,62 @@ class Renderer:
         Building a cone is the most expensive part of drawing, so the result
         is remembered and reused until the light moves, turns or changes colour.
         """
-        radius = int(view_range * TILE_SIZE + TILE_SIZE // 2)
-        cache_key = (origin[0] // 2, origin[1] // 2, round(angle, 2),
+        cache_key = (round(origin[0] * 12), round(origin[1] * 12), round(angle, 2),
                      tuple(c // 8 for c in color),
                      len(self.game.vault.locked_door_positions()))
         cached = self._light_cache.get(name)
         if cached is None or cached[0] != cache_key:
-            cached = (cache_key, self._build_cone(origin, angle, radius, color, strength))
+            cached = (cache_key,) + self._build_cone(origin, angle, view_range + 0.5, color, strength)
             self._light_cache[name] = cached
-        small = radius // LIGHT_SCALE
-        self._lightmap.blit(cached[1], (origin[0] // LIGHT_SCALE - small,
-                                        origin[1] // LIGHT_SCALE - small),
+        half_width, half_height = self._light_size(view_range + 0.5)
+        px, py = iso.project(origin[0], origin[1])
+        self._lightmap.blit(cached[1], (int(px / LIGHT_SCALE) - half_width,
+                                        int(py / LIGHT_SCALE) - half_height),
                             special_flags=pygame.BLEND_RGB_ADD)
+        self._cone_marks.append((cached[2], cached[3]))
 
-    def _build_cone(self, origin, angle, radius, color, strength):
+    def _build_cone(self, origin, angle, reach, color, strength):
         """Create the picture of a light cone (see _add_cone), at light-map size."""
-        small = radius // LIGHT_SCALE
-        corner = (origin[0] // LIGHT_SCALE - small, origin[1] // LIGHT_SCALE - small)
+        half_width, half_height = self._light_size(reach)
+        px, py = iso.project(origin[0], origin[1])
+        corner = (int(px / LIGHT_SCALE) - half_width, int(py / LIGHT_SCALE) - half_height)
+
+        def place(grid):
+            x, y = iso.project(grid[0], grid[1])
+            return (x / LIGHT_SCALE - corner[0], y / LIGHT_SCALE - corner[1])
+
         half_angle = math.pi / 4
-        points = [(origin[0] / LIGHT_SCALE - corner[0], origin[1] / LIGHT_SCALE - corner[1])]
+        points = [place(origin)]
         for i in range(LIGHT_RAY_COUNT + 1):
             ray_angle = angle - half_angle + (2 * half_angle) * i / LIGHT_RAY_COUNT
-            hit = self._trace_ray(origin, ray_angle, radius)
-            points.append((hit[0] / LIGHT_SCALE - corner[0], hit[1] / LIGHT_SCALE - corner[1]))
-        mask = pygame.Surface((small * 2, small * 2))
+            points.append(place(self._trace_ray(origin, ray_angle, reach)))
+        mask = pygame.Surface((half_width * 2, half_height * 2))
         pygame.draw.polygon(mask, (255, 255, 255), points)
-        light = self._light_picture(small, tuple(int(c * strength) for c in color)).copy()
+        light = self._light_picture(half_width, half_height,
+                                    tuple(int(c * strength) for c in color)).copy()
         light.blit(mask, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
-        return light
+        # The same shape again as a faint coloured sheet on the floor with a
+        # clear edge: this is what shows the player exactly where it is unsafe.
+        size = (half_width * 2 * LIGHT_SCALE, half_height * 2 * LIGHT_SCALE)
+        mark = pygame.Surface(size, pygame.SRCALPHA)
+        outline = [(x * LIGHT_SCALE, y * LIGHT_SCALE) for x, y in points]
+        pygame.draw.polygon(mark, (color[0], color[1], color[2], 44), outline)
+        pygame.draw.lines(mark, (color[0], color[1], color[2], 170), True, outline, 2)
+        return light, mark, (corner[0] * LIGHT_SCALE, corner[1] * LIGHT_SCALE)
 
-    def _trace_ray(self, origin, angle, max_distance):
+    def _trace_ray(self, origin, angle, limit):
         """
-        Follow a ray tile by tile until it meets a wall.  Returns the end point
-        in pixels.  The light reaches a little way onto the wall it hits.
+        Follow a ray across the GRID, tile by tile, until it meets something
+        that blocks sight.  'origin' and the result are grid positions (tiles,
+        with fractions); 'limit' is the longest reach in tiles.  The light
+        reaches a little way onto the tile it hits.
         """
         dx = math.cos(angle)
         dy = math.sin(angle)
         blocked = self._sight_grid()
         columns = len(blocked[0])
         rows = len(blocked)
-        x = origin[0] / TILE_SIZE
-        y = origin[1] / TILE_SIZE
+        x, y = origin
         tile_x, tile_y = int(x), int(y)
         step_x = 1 if dx > 0 else -1
         step_y = 1 if dy > 0 else -1
@@ -884,7 +1072,6 @@ class Renderer:
         delta_y = abs(1 / dy) if dy else far
         next_x = ((tile_x + (dx > 0)) - x) / dx if dx else far
         next_y = ((tile_y + (dy > 0)) - y) / dy if dy else far
-        limit = max_distance / TILE_SIZE
         travelled = 0.0
         while True:
             if next_x < next_y:
@@ -900,9 +1087,9 @@ class Renderer:
                 break
             if (tile_x < 0 or tile_y < 0 or tile_x >= columns or tile_y >= rows
                     or blocked[tile_y][tile_x]):
-                travelled = min(limit, travelled + 0.3)
+                travelled = min(limit, travelled + 0.05)
                 break
-        return (origin[0] + dx * travelled * TILE_SIZE, origin[1] + dy * travelled * TILE_SIZE)
+        return (x + dx * travelled, y + dy * travelled)
 
     def _sight_grid(self):
         """
@@ -920,96 +1107,188 @@ class Renderer:
             self._sight_grid_doors = door_count
         return self._sight_grid_data
 
-    def _draw_thief_glow(self, surface):
-        """A cool glow under the thief so they stand out in the dark."""
-        vx, vy = self.visual_positions["thief"]
-        cx, cy = self._pixel_center(vx, vy)
-        fx.blit_glow(surface, (cx, cy + 4), 34, COLORS["accent"], 70)
+    # ------------------------------------------------------------------
+    # Things that stand up.  Each one is queued with its depth.
+    # ------------------------------------------------------------------
+    def _queue_doors(self):
+        vault = self.game.vault
+        relocked = self.game.relocked_doors
+        for x, y in self._door_tiles:
+            state = vault.tile_at(x, y)
+            # A door in a wall that runs along x has walls to its left and right.
+            along_x = self._solid(x - 1, y) and self._solid(x + 1, y)
+            if state == DOOR:
+                self._queue_doorway(x, y, along_x)
+                continue
+            closed = self._door_closed.get((x, y), 1.0 if state == LOCKED_DOOR else 0.0)
+            ratio = relocked[(x, y)] / float(DOOR_LOCK_TICKS) if (x, y) in relocked else None
+            self._queue_vault_door(x, y, along_x, state == LOCKED_DOOR, closed, ratio)
 
-    def _draw_trail(self, surface):
-        """Fading marks where the thief has just walked."""
-        for x, y, age in self._trail:
-            fade = 1 - age / 1.4
-            cx, cy = self._pixel_center(x, y)
-            size = int(2 + 3 * fade)
-            pygame.draw.circle(surface, mix_colors((20, 30, 46), COLORS["accent"], fade * 0.55),
-                               (cx, cy + FEET_OFFSET + 4), size)
+    def _queue_doorway(self, x, y, along_x):
+        """An ordinary doorway: two posts with a small light, always open."""
+        top, left, right = (150, 166, 204), (92, 108, 148), (60, 72, 106)
+        trim = self.colors["trim"]
+        for start in (0.0, 0.86):
+            box = (start, 0.34, start + 0.14, 0.66) if along_x else (0.34, start, 0.66, start + 0.14)
 
-    def _draw_last_seen(self, surface):
-        """A marker on the tile where security last saw the thief."""
-        tile = self.game.last_known_pos
-        if tile is None or self.game.alert_level == ALERT_CALM:
-            return
-        cx, cy = self._pixel_center(*tile)
-        beat = (self.time * 1.6) % 1.0
-        color = COLORS["red"] if self.game.alert_level == ALERT_ALARM else COLORS["orange"]
-        ring = pygame.Surface((96, 96), pygame.SRCALPHA)
-        pygame.draw.circle(ring, color + (int(220 * (1 - beat)),), (48, 48), int(10 + 34 * beat), 3)
-        surface.blit(ring, (cx - 48, cy - 48))
-        for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):          # corner brackets
-            corner = (cx + dx * 17, cy + dy * 17)
-            pygame.draw.lines(surface, color, False,
-                              [(corner[0] - dx * 8, corner[1]), corner,
-                               (corner[0], corner[1] - dy * 8)], 3)
-        if self._detailed():
-            draw_text(surface, "LAST SEEN", get_font(13, True), color, (cx, cy - 26), "midbottom",
-                      shadow=(0, 0, 0))
+            def draw(surface, box=box):
+                iso.box_at(surface, x, y, box[0], box[1], box[2], box[3], 0, iso.HEIGHT_DOOR,
+                           top, left, right, (210, 222, 248))
+                lamp = iso.project(x + (box[0] + box[2]) / 2, y + (box[1] + box[3]) / 2,
+                                   iso.HEIGHT_DOOR + 2)
+                pygame.draw.circle(surface, trim, (int(lamp[0]), int(lamp[1])), 2)
 
-    def _draw_debug_tiles(self, surface):
-        """Press F1 to see the exact tiles the game uses for detection."""
-        debug = pygame.Surface(self.map_surface.get_size(), pygame.SRCALPHA)
-        for camera in self.game.security.cameras:
-            for x, y in camera.visible_tiles:
-                pygame.draw.rect(debug, (56, 214, 255, 130), self._tile_rect(x, y).inflate(-2, -2), 2)
-        for guard in self.game.security.guards:
-            for x, y in guard.visible_tiles:
-                pygame.draw.rect(debug, (255, 200, 64, 150), self._tile_rect(x, y).inflate(-4, -4), 2)
-        surface.blit(debug, (0, 0))
+            self._later(iso.depth_of(x + (box[0] + box[2]) / 2, y + (box[1] + box[3]) / 2), draw)
 
-    def _draw_cameras(self, surface):
+    def _queue_vault_door(self, x, y, along_x, locked, closed, lock_ratio):
+        """A heavy door in two halves that slide apart.  Red when locked, green when open."""
+        if locked:
+            top, left, right, edge = (206, 78, 86), (150, 48, 58), (100, 30, 40), (255, 150, 150)
+            lamp = COLORS["red"]
+        else:
+            top, left, right, edge = (70, 150, 126), (40, 104, 90), (26, 70, 64), (150, 240, 200)
+            lamp = COLORS["green"]
+        half = 0.14 + (0.5 - 0.14) * closed              # how long each half is
+        for index, (a, b) in enumerate(((0.0, half), (1.0 - half, 1.0))):
+            box = (a, 0.33, b, 0.67) if along_x else (0.33, a, 0.67, b)
+
+            def draw(surface, box=box):
+                iso.box_at(surface, x, y, box[0], box[1], box[2], box[3], 0, iso.HEIGHT_DOOR,
+                           top, left, right, edge)
+
+            self._later(iso.depth_of(x + (box[0] + box[2]) / 2, y + (box[1] + box[3]) / 2), draw)
+
+        def badge(surface):
+            cx, cy = iso.tile_center(x, y, iso.HEIGHT_DOOR + 12)
+            beat = 0.6 + 0.4 * math.sin(self.time * 5)
+            fx.blit_glow(surface, (cx, cy), 16, lamp, int(150 * beat))
+            if locked and closed >= 1.0:
+                picture = sprites.item("padlock", 24)
+                surface.blit(picture, picture.get_rect(center=(cx, cy)))
+                if lock_ratio is not None:                       # security lock: time left
+                    arc = pygame.Rect(0, 0, 32, 32)
+                    arc.center = (cx, cy)
+                    pygame.draw.arc(surface, (255, 220, 120), arc, math.pi / 2,
+                                    math.pi / 2 + math.tau * max(0.02, lock_ratio), 3)
+            else:
+                pygame.draw.circle(surface, lamp, (cx, cy + 8), 3)
+
+        self._later(iso.depth_of(x, y) + 1.45, badge)
+
+    def _queue_items(self):
+        for (x, y), kind in self.game.vault.items.items():
+            name = ITEM_SPRITES.get(kind)
+            if name is None:
+                continue
+            picture = sprites.item(name)
+            color = ITEM_COLORS[kind]
+            bob = math.sin(self.time * 3.0 + x * 0.9 + y * 1.7) * 2.5
+            cx, cy = iso.tile_center(x, y)
+            position = picture.get_rect(center=(cx, int(cy - 16 + bob))).topleft
+            twinkle = math.sin(self.time * 4.0 + x * 2.3 + y * 1.1)
+
+            def draw(surface, cx=cx, cy=cy, bob=bob, picture=picture, position=position,
+                     color=color, twinkle=twinkle, kind=kind):
+                shadow = pygame.Rect(0, 0, 24 - int(bob), 10)
+                shadow.center = (cx, cy + 1)
+                pygame.draw.ellipse(surface, (8, 10, 18), shadow)
+                fx.blit_glow(surface, (cx, cy - 14), 26, color, 70)
+                surface.blit(picture, position)
+                if twinkle > 0.55 and kind != ITEM_ENERGY:       # a glint
+                    size = int(3 + 7 * (twinkle - 0.55) / 0.45)
+                    sx, sy = cx + 8, int(cy - 26 + bob)
+                    pygame.draw.line(surface, (255, 255, 255), (sx - size, sy), (sx + size, sy), 2)
+                    pygame.draw.line(surface, (255, 255, 255), (sx, sy - size), (sx, sy + size), 2)
+
+            self._later(iso.depth_of(x, y) + 0.98, draw)
+            self._ghosts.append((picture, position, 96))
+
+    def _queue_cameras(self):
         alarm = self.game.alert_level == ALERT_ALARM
         blink = int(self.time * 2) % 2 == 0
         for index, camera in enumerate(self.game.security.cameras):
-            cx, cy = self._pixel_center(camera.x, camera.y)
             angle = self.visual_angles[("camera", index)]
             seeing = self.light_tones[("camera", index)] > 0.5
-            picture = sprites.camera(angle, alarm or seeing)
-            surface.blit(picture, picture.get_rect(center=(cx, cy)))
-            lens = (cx + math.cos(angle) * 14, cy + math.sin(angle) * 14)
-            fx.add_glow(surface, lens, 12, COLORS["red"] if (alarm or seeing) else COLORS["accent"], 170)
-            if blink:
-                surface.fill(COLORS["red"], (cx - 9, cy - 9, 3, 3))
+            lens_color = COLORS["red"] if (alarm or seeing) else COLORS["accent"]
 
-    def _draw_character_shadow(self, surface, cx, cy):
-        shadow = pygame.Rect(0, 0, 30, 11)
-        shadow.center = (cx, cy + FEET_OFFSET + 5)
-        pygame.draw.ellipse(surface, (6, 8, 14), shadow)
+            def draw(surface, camera=camera, angle=angle, lens_color=lens_color):
+                foot = iso.tile_center(camera.x, camera.y)
+                head = iso.tile_center(camera.x, camera.y, 38)
+                pygame.draw.ellipse(surface, (8, 10, 18), (foot[0] - 9, foot[1] - 4, 18, 9))
+                pygame.draw.line(surface, (20, 26, 42), (foot[0] + 1, foot[1]), (head[0] + 1, head[1]), 4)
+                pygame.draw.line(surface, (96, 112, 150), foot, head, 2)
+                # where the lens points, turned from the grid into the picture
+                dx, dy = math.cos(angle), math.sin(angle)
+                sx, sy = (dx - dy) * iso.HALF_W, (dx + dy) * iso.HALF_H
+                length = math.hypot(sx, sy) or 1.0
+                lens = (head[0] + sx / length * 9, head[1] + sy / length * 6 + 1)
+                behind = sy < 0                                  # looking away from us
+                if behind:
+                    pygame.draw.circle(surface, lens_color, (int(lens[0]), int(lens[1])), 3)
+                pygame.draw.ellipse(surface, (40, 50, 78), (head[0] - 10, head[1] - 5, 20, 14))
+                pygame.draw.ellipse(surface, (88, 104, 142), (head[0] - 10, head[1] - 7, 20, 13))
+                pygame.draw.ellipse(surface, (140, 156, 194), (head[0] - 7, head[1] - 6, 10, 4))
+                if not behind:
+                    pygame.draw.circle(surface, (10, 13, 22), (int(lens[0]), int(lens[1])), 5)
+                    pygame.draw.circle(surface, lens_color, (int(lens[0]), int(lens[1])), 3)
+                fx.add_glow(surface, lens, 12, lens_color, 150)
+                if blink:
+                    surface.fill(COLORS["red"], (head[0] - 2, head[1] - 9, 3, 3))
 
-    def _blit_character(self, surface, picture, cx, cy):
-        surface.blit(picture, (cx - sprites.FEET[0], cy + FEET_OFFSET + 6 - sprites.FEET[1]))
+            self._later(iso.depth_of(camera.x, camera.y) + 0.96, draw)
+
+    def _queue_character(self, picture, vx, vy, extra_depth, ghost_alpha, after=None):
+        cx, cy = iso.tile_center(vx, vy)
+        position = (cx - sprites.ISO_FEET[0], cy - sprites.ISO_FEET[1] + 6)
+
+        def draw(surface):
+            shadow = pygame.Rect(0, 0, 28, 13)
+            shadow.center = (cx, cy + 2)
+            pygame.draw.ellipse(surface, (5, 7, 12), shadow)
+            surface.blit(picture, position)
+            if after is not None:
+                after(surface, cx, cy)
+
+        self._later(iso.depth_of(vx, vy) + 1.0 + extra_depth, draw)
+        self._ghosts.append((picture, position, ghost_alpha))
 
     def _draw_guards(self, surface):
+        """Queue every guard (they are painted with the scenery, in depth order)."""
         for index, guard in enumerate(self.game.security.guards):
             name = ("guard", index)
             vx, vy = self.visual_positions[name]
-            cx, cy = self._pixel_center(vx, vy)
             angle = self.visual_angles[name]
             facing = (math.cos(angle), math.sin(angle))
-            chasing = guard.mode == "chase"
-            self._draw_character_shadow(surface, cx, cy)
-            self._blit_character(surface, sprites.guard(facing, self._frame(name), chasing), cx, cy)
-            torch = (cx + facing[0] * 19, cy + facing[1] * 16 + 2)
             tone = self.light_tones[name]
-            fx.add_glow(surface, torch, 14,
-                        mix_colors(GUARD_LIGHT_COLOR, DANGER_LIGHT_COLOR, tone), 150)
+
+            def torch(surface, cx, cy, facing=facing, tone=tone):
+                sx = (facing[0] - facing[1]) * 13
+                sy = (facing[0] + facing[1]) * 6.5
+                fx.add_glow(surface, (cx + sx * 1.2, cy - 20 + sy * 1.2), 14,
+                            mix_colors(GUARD_LIGHT_COLOR, DANGER_LIGHT_COLOR, tone), 150)
+
+            self._queue_character(sprites.guard_iso(facing, self._frame(name), guard.mode == "chase"),
+                                  vx, vy, 0.01, 84, torch)
 
     def _draw_thief(self, surface):
+        """Queue the thief (painted with the scenery, in depth order)."""
         vx, vy = self.visual_positions["thief"]
-        cx, cy = self._pixel_center(vx, vy)
         thief = self.game.thief
-        self._draw_character_shadow(surface, cx, cy)
-        self._blit_character(surface, sprites.thief(thief.facing, self._frame("thief"),
-                                                    thief.has_loot), cx, cy)
+        self._queue_character(sprites.thief_iso(thief.facing, self._frame("thief"), thief.has_loot),
+                              vx, vy, 0.02, 130)
+
+    def _draw_ghosts(self, surface):
+        """
+        Show the cast and the loot faintly on top of everything.  Where they
+        are in plain view this changes nothing; where a wall is in front of
+        them they shine through it, so nothing important is ever lost.
+        """
+        for picture, position, alpha in self._ghosts:
+            surface.blit(sprites.ghost(picture, alpha), position)
+        vx, vy = self.visual_positions["thief"]                  # a small pointer above the thief
+        cx, cy = iso.tile_center(vx, vy, 72 + math.sin(self.time * 5) * 2)
+        pygame.draw.polygon(surface, COLORS["ink"], [(cx - 7, cy - 7), (cx + 7, cy - 7), (cx, cy + 3)])
+        pygame.draw.polygon(surface, COLORS["accent"], [(cx - 5, cy - 6), (cx + 5, cy - 6), (cx, cy + 1)])
 
     def _draw_alert_bubbles(self, surface):
         """A red '!' above any guard that is chasing the thief."""
@@ -1018,10 +1297,10 @@ class Renderer:
             if guard.mode != "chase":
                 continue
             vx, vy = self.visual_positions[("guard", index)]
-            cx, cy = self._pixel_center(vx, vy)
             bob = int(math.sin(self.time * 10) * 2)
+            cx, cy = iso.tile_center(vx, vy, 70 - bob)
             bubble = pygame.Rect(0, 0, 20, 24)
-            bubble.midbottom = (cx, cy - 40 + bob)
+            bubble.midbottom = (cx, cy)
             fx.blit_glow(surface, bubble.center, 20, COLORS["red"], 120)
             pygame.draw.rect(surface, COLORS["red"], bubble, border_radius=6)
             pygame.draw.polygon(surface, COLORS["red"], [(cx - 4, bubble.bottom - 1),
@@ -1030,15 +1309,16 @@ class Renderer:
             draw_text(surface, "!", font, (255, 255, 255), bubble.center, "center")
 
     def _draw_pulses(self, surface):
+        """Rings that spread over the floor from an event."""
         for x, y, color, age in self.pulses:
             progress = age / PULSE_TIME
-            radius = int(10 + 34 * fx.ease_out(progress))
+            width = int(24 + 80 * fx.ease_out(progress))
             alpha = int(230 * (1 - progress))
-            ring = pygame.Surface((radius * 2 + 6, radius * 2 + 6), pygame.SRCALPHA)
-            pygame.draw.circle(ring, (color[0], color[1], color[2], alpha),
-                               (radius + 3, radius + 3), radius, 4)
-            cx, cy = self._pixel_center(x, y)
-            surface.blit(ring, (cx - radius - 3, cy - radius - 3))
+            ring = pygame.Surface((width + 8, width // 2 + 8), pygame.SRCALPHA)
+            pygame.draw.ellipse(ring, (color[0], color[1], color[2], alpha),
+                                (4, 4, width, width // 2), 4)
+            cx, cy = iso.tile_center(x, y)
+            surface.blit(ring, (cx - width // 2 - 4, cy - width // 4 - 4))
 
     def _draw_floaters(self, surface):
         """Small labels that rise and fade above an event (e.g. "+$500")."""
@@ -1047,11 +1327,11 @@ class Renderer:
         font = get_font(20, True)
         for text, color, x, y, age in self.floaters:
             progress = age / FLOAT_TIME
-            cx, cy = self._pixel_center(x, y)
-            rise = 30 + 34 * fx.ease_out(progress)
+            rise = 52 + 34 * fx.ease_out(progress)
+            cx, cy = iso.tile_center(x, y, rise)
             alpha = 255 if progress < 0.6 else int(255 * (1 - progress) / 0.4)
-            draw_text(surface, text, font, (0, 0, 0), (cx + 1, cy - rise + 2), "center", alpha=alpha)
-            draw_text(surface, text, font, color, (cx, cy - rise), "center", alpha=alpha)
+            draw_text(surface, text, font, (0, 0, 0), (cx + 1, cy + 2), "center", alpha=alpha)
+            draw_text(surface, text, font, color, (cx, cy), "center", alpha=alpha)
 
     # ------------------------------------------------------------------
     # Feedback around the map

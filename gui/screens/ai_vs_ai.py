@@ -129,7 +129,7 @@ class AIvsAIScreen(ModeScreen):
         self.draw_header(surface, self.matchup_text(), game.alert_level)
         self.draw_buttons(surface)
         self.renderer.draw_view(surface, MAP_RECT)
-        self.draw_map_frame(surface, MAP_RECT)
+        self.draw_map_frame(surface, MAP_RECT, label=self.renderer.theme_name)
         if not connected:
             self.renderer.draw_banner(surface, MAP_RECT, AWAITING,
                                       "Showing the starting state of this vault")

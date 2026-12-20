@@ -200,8 +200,9 @@ class SetupScreen(Screen):
             width = get_font(20, True).size(shown)[0]
             pygame.draw.rect(surface, COLORS["accent"],
                              (seed_box.centerx + width // 2 + 3, seed_box.centery - 6, 2, 20))
-        draw_text(surface, "Type a number to set the seed. The same seed always builds the same vault.",
-                  get_font(12), COLORS["muted"], (56, 276), max_width=402)
+        draw_text(surface, "Type a number to set the seed.", get_font(12), COLORS["muted"], (56, 270))
+        draw_text(surface, "The same seed always builds the same vault.", get_font(12),
+                  COLORS["muted"], (56, 286), max_width=402)
 
     def _draw_security(self, surface):
         draw_panel(surface, (40, 318, 430, 216), "Security opponent", "who guards it",
@@ -250,7 +251,7 @@ class SetupScreen(Screen):
         word, color, pips = presence(guards, cameras)
         y = PREVIEW_RECT.bottom + 12
         hud.draw_stats(surface, (PREVIEW_RECT.x, y, 470, 38), [
-            ("Guards", guards), ("Cameras", cameras), ("Locked doors", len(vault.locked_doors)),
+            ("Guards", guards), ("Cameras", cameras), ("Locked", len(vault.locked_doors)),
             ("Loot", loot), ("Energy cells", cells),
         ])
         # how watched the vault is, as three pips
@@ -263,11 +264,12 @@ class SetupScreen(Screen):
         for index in range(3):
             pip = pygame.Rect(box.right - 96 + index * 28, box.y + 12, 22, 14)
             pygame.draw.rect(surface, color if index < pips else (26, 34, 52), pip, border_radius=3)
+        style = self.renderer.theme_name.title()
         if vault.seed is not None:
-            note = ("Generated vault  |  learning data group for this seed: "
+            note = (style + "  |  generated vault  |  learning data group: "
                     + split_of_seed(vault.seed))
         else:
-            note = "The hand-designed demo map."
+            note = style + "  |  the hand-designed demo map."
         draw_text(surface, note, get_font(12), COLORS["muted"], (PREVIEW_RECT.x, y + 46),
                   max_width=470)
         draw_text(surface, "KEY  >  DOOR  >  LOOT  >  EXIT", get_font(12, True), COLORS["accent"],

@@ -4,6 +4,7 @@ from pathlib import Path
 from ai.thief_goal_agent import ThiefGoalAgent
 from algorithms import astar, bfs, greedy
 from algorithms.route_follower import RouteFollower
+from ai.risk_aware import RiskAwareRouteFollower
 from ai.security_controller import load_security_controller
 
 try:
@@ -71,9 +72,45 @@ def create_security_controller(setup):
     return load_security_controller()
 
 
+_risk_model = None
+_risk_model_tried = False
+
+
+def risk_model_available():
+    """Cheap check (no loading): are the saved risk-model files there?"""
+    try:
+        from ml import settings
+        import os
+        return (os.path.isfile(os.path.join(settings.MODEL_DIR, settings.INFO_FILE))
+                and os.path.isfile(os.path.join(settings.MODEL_DIR, settings.FOREST_FILE)))
+    except Exception:
+        return False
+
+
+def load_risk_model():
+    """
+    The trained tile-risk model (ml/), loaded once.  None if it cannot be loaded
+    (no saved model, or made with a different scikit-learn), so callers can
+    simply carry on without it.
+    """
+    global _risk_model, _risk_model_tried
+    if not _risk_model_tried:
+        _risk_model_tried = True
+        try:
+            from ml.predictor import load_model
+            _risk_model = load_model()
+        except Exception:
+            _risk_model = None
+    return _risk_model
+
+
 def create_race_controller(name, setup):
     """One of the four Algorithm Race competitors (see the RACE_ names above)."""
     planners = {RACE_BFS: bfs, RACE_ASTAR: astar, RACE_GREEDY: greedy}
+    if name == RACE_ASTAR and getattr(setup, "risk_aware", False):
+        model = load_risk_model()
+        if model is not None:
+            return RiskAwareRouteFollower(astar, model)   # A* that also avoids risky tiles
     if name in planners:
         return RouteFollower(planners[name])  # classical search walking the heist
     if name == RACE_LEARNING:

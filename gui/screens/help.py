@@ -23,6 +23,7 @@ CONTROLS = [
     ("P or Esc", "pause"),
     ("R", "restart"),
     ("G", "GlassBrain on / off: watch A* plan"),
+    ("H", "colour the map by learned tile risk"),
     ("F1", "show detection tiles"),
     ("F11", "fullscreen"),
     ("M", "mute / unmute"),

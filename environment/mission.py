@@ -20,9 +20,10 @@ SECURITY_NONE = "none"               # an empty facility: no guards or cameras (
 class MissionSetup:
     """The choices made on the setup screen."""
 
-    def __init__(self, seed=None, security=SECURITY_SCRIPTED):
+    def __init__(self, seed=None, security=SECURITY_SCRIPTED, risk_aware=False):
         self.seed = seed                  # None = the fixed demo vault
         self.security = security
+        self.risk_aware = risk_aware      # Algorithm Race: A* also avoids tiles the learned model calls risky
 
     def vault_name(self):
         if self.seed is None:

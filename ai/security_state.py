@@ -66,11 +66,8 @@ def get_loot_distance(game):
 
 
 def get_open_door(game):
-    """1 if a door the thief opened is still open (LOCK DOOR could close it)."""
-    for row in game.vault.grid:
-        if OPEN_DOOR in row:
-            return 1
-    return 0
+    """1 if a door the thief opened is open and LOCK DOOR could close it now."""
+    return 1 if game.can_lock_a_door() else 0
 
 
 def get_free_guard(game):

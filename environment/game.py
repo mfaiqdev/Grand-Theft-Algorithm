@@ -79,6 +79,7 @@ REQUIRED_LOOT = 1                # loot items needed before the exit works
 ALARM_HOLD_TICKS = 40            # how long ALARM lasts after the thief is last seen
 SUSPICIOUS_HOLD_TICKS = 30       # how long SUSPICIOUS lasts
 DOOR_LOCK_TICKS = 20             # how long a door locked by security stays locked
+DOOR_COOLDOWN_TICKS = 40         # after it reopens, security cannot lock that door again for this long
 
 # Rewards (not used by the GUI; they are for future AI training)
 REWARD_STEP = -0.1
@@ -140,6 +141,7 @@ class Game:
         self.alert_timer = 0
         self.last_known_pos = None       # where the thief was last spotted
         self.relocked_doors = {}         # door -> ticks left until it opens again
+        self.door_cooldowns = {}         # door -> ticks left until security may lock it again
         self.events = []                 # events from the most recent step
         self.total_reward = 0.0
 
@@ -372,7 +374,8 @@ class Game:
         thief was last seen.  The lock only lasts DOOR_LOCK_TICKS ticks (there
         is only one key, so a permanent lock could never be opened again).
         Does nothing if the thief has not been seen, no door is open, or
-        someone is standing in the doorway.
+        someone is standing in the doorway.  A door that has just reopened is
+        left alone for DOOR_COOLDOWN_TICKS, so a door cannot blink open and shut.
         """
         if self.last_known_pos is None:
             return
@@ -383,6 +386,7 @@ class Game:
             for y, row in enumerate(self.vault.grid)
             for x, tile in enumerate(row)
             if tile == OPEN_DOOR and (x, y) not in busy_tiles
+            and (x, y) not in self.door_cooldowns
         ]
         if not open_doors:
             return
@@ -393,12 +397,23 @@ class Game:
         self.relocked_doors[(x, y)] = DOOR_LOCK_TICKS
         self.security.refresh_views(self.vault)
 
+    def can_lock_a_door(self):
+        """True if some open door is not cooling down after being locked and reopened."""
+        return any(tile == OPEN_DOOR and (x, y) not in self.door_cooldowns
+                   for y, row in enumerate(self.vault.grid)
+                   for x, tile in enumerate(row))
+
     def _count_down_relocked_doors(self):
         """Every tick, doors locked by security get closer to opening again."""
+        for door in list(self.door_cooldowns):
+            self.door_cooldowns[door] -= 1
+            if self.door_cooldowns[door] <= 0:
+                del self.door_cooldowns[door]
         for door in list(self.relocked_doors):
             self.relocked_doors[door] -= 1
             if self.relocked_doors[door] <= 0:
                 del self.relocked_doors[door]
+                self.door_cooldowns[door] = DOOR_COOLDOWN_TICKS
                 self.vault.unlock_door(*door)
                 self.security.refresh_views(self.vault)
 

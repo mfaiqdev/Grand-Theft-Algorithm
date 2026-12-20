@@ -7,6 +7,7 @@ from environment.game import (
     SECURITY_WAIT, SECURITY_RAISE_ALERT, SECURITY_LOWER_ALERT,
     SECURITY_LOCK_DOOR, SECURITY_SEND_GUARD, SECURITY_ACTION_NAMES,
     DOOR_LOCK_TICKS,
+    DOOR_COOLDOWN_TICKS,
 )
 from environment.security import MODE_PATROL, MODE_CHASE
 
@@ -64,6 +65,41 @@ class TestLockDoorAction(unittest.TestCase):
         self.assertFalse(self.game.vault.is_locked_door(*self.door))
         self.assertNotIn(self.door, self.game.vault.locked_door_positions())
         self.assertEqual(self.game.relocked_doors, {})
+
+    def _lock_and_wait_for_the_door_to_reopen(self):
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        for _ in range(DOOR_LOCK_TICKS):
+            self.game.step(ACTION_WAIT)
+        self.assertFalse(self.game.vault.is_locked_door(*self.door))
+
+    def test_a_door_that_just_reopened_cannot_be_locked_again_at_once(self):
+        self._lock_and_wait_for_the_door_to_reopen()
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.assertFalse(self.game.vault.is_locked_door(*self.door))     # no blinking
+
+    def test_the_door_can_be_locked_again_after_the_cooldown(self):
+        self._lock_and_wait_for_the_door_to_reopen()
+        for _ in range(DOOR_COOLDOWN_TICKS):
+            self.game.step(ACTION_WAIT)
+        self.game.last_known_pos = self.far_tile
+        self.game.step(ACTION_WAIT, SECURITY_LOCK_DOOR)
+        self.assertTrue(self.game.vault.is_locked_door(*self.door))
+
+    def test_the_cooldown_is_part_of_what_security_sees(self):
+        from ai.security_state import get_open_door
+        self.assertEqual(get_open_door(self.game), 1)
+        self._lock_and_wait_for_the_door_to_reopen()
+        self.assertEqual(get_open_door(self.game), 0)       # open, but cooling down
+        for _ in range(DOOR_COOLDOWN_TICKS):
+            self.game.step(ACTION_WAIT)
+        self.assertEqual(get_open_door(self.game), 1)
+
+    def test_a_new_game_clears_the_cooldowns(self):
+        self._lock_and_wait_for_the_door_to_reopen()
+        self.game.reset()
+        self.assertEqual(self.game.door_cooldowns, {})
 
     def test_the_thief_cannot_pass_while_the_door_is_locked(self):
         self.game.last_known_pos = self.far_tile

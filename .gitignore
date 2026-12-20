@@ -32,3 +32,6 @@ Thumbs.db
 *.pkl
 *.npy
 training_logs/
+
+# The player's own settings (volumes, story seen)
+user_settings.json

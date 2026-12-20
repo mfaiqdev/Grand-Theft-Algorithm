@@ -133,14 +133,14 @@ class TestSetupScreen(GuiTest):
         self.click("Start")
         self.assertEqual(self.app.screen.run.game.vault.seed, 20)
 
-    def test_demo_random_and_disabled_learning_security(self):
+    def test_demo_random_and_learning_security_choice(self):
         self.click("Human vs AI")
         self.click("Random")
         self.assertIsNotNone(self.app.screen.current_setup().seed)
         self.click("Demo vault")
         self.assertIsNone(self.app.screen.current_setup().seed)
         learning = [b for b in self.app.screen.buttons if b.action == "learning"][0]
-        self.assertFalse(learning.enabled)
+        self.assertTrue(learning.enabled)         # the trained Security AI is saved
         self.click("Seeded vault")
         self.assertIsNotNone(self.app.screen.current_setup().seed)
 
@@ -169,6 +169,37 @@ class TestSecurityChoicePerMode(GuiTest):
             screen = self.open_setup(mode)
             self.assertIn("Scripted security", self.labels())
             self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+
+    def test_learning_security_can_be_chosen_in_the_other_modes(self):
+        for mode in ("Human vs AI", "Algorithm Race"):
+            screen = self.open_setup(mode)
+            self.click("Learning security")
+            self.assertEqual(screen.current_setup().security, SECURITY_LEARNING)
+            self.click("Scripted security")
+            self.assertEqual(screen.current_setup().security, SECURITY_SCRIPTED)
+
+    def test_learning_security_is_unavailable_without_a_saved_model(self):
+        with mock.patch("gui.screens.setup.create_security_controller", return_value=None):
+            screen = self.open_setup("Human vs AI")
+            learning = [b for b in screen.buttons if b.action == "learning"][0]
+            self.assertFalse(learning.enabled)
+            self.assertIn("not yet available", learning.label)
+
+    def test_chosen_learning_security_plays_in_both_human_vs_ai_turns(self):
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101, SECURITY_LEARNING))
+        screen = self.app.screen
+        self.assertIsNotNone(screen.run.security_controller)        # the human's turn
+        screen.start_ai_turn()
+        self.assertIsNotNone(screen.run.security_controller)        # the AI's turn: same security
+
+    def test_scripted_choice_leaves_the_guards_on_their_own_rules(self):
+        self.app.start_mode(MODE_HUMAN_VS_AI, MissionSetup(101, SECURITY_SCRIPTED))
+        self.assertIsNone(self.app.screen.run.security_controller)
+
+    def test_every_racer_faces_the_same_learning_security(self):
+        self.app.start_mode(MODE_RACE, MissionSetup(101, SECURITY_LEARNING))
+        for panel in self.app.screen.panels:
+            self.assertIsNotNone(panel.run.security_controller)
 
     def test_ai_vs_ai_header_names_the_missing_side(self):
         self.open_setup("AI vs AI")

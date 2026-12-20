@@ -59,11 +59,14 @@ class SetupScreen(Screen):
         ]
         if self.mode != MODE_AI_VS_AI:
             # Put the security choice just before "Start" and "Back".
+            have_model = create_security_controller(self.current_setup()) is not None
             self.buttons[-2:-2] = [
                 Button("Scripted security", "scripted", (48, 360, 400, 44),
                        active=self.security == SECURITY_SCRIPTED),
-                Button("Learning security  (not yet available)", "learning",
-                       (48, 414, 400, 44), enabled=False),
+                Button("Learning security" if have_model
+                       else "Learning security  (not yet available)", "learning",
+                       (48, 414, 400, 44), active=self.security == SECURITY_LEARNING,
+                       enabled=have_model),
             ]
 
     # -- input -------------------------------------------------------------
@@ -95,6 +98,9 @@ class SetupScreen(Screen):
             self.app.show_main_menu()
         elif action == "start":
             self.app.start_mode(self.mode, self.current_setup())
+        elif action in ("scripted", "learning"):
+            self.security = SECURITY_SCRIPTED if action == "scripted" else SECURITY_LEARNING
+            self._build_buttons()
         elif action == "demo":
             self.use_seed = False
             self._refresh()
@@ -138,8 +144,10 @@ class SetupScreen(Screen):
     def _draw_security(self, surface):
         draw_panel(surface, (32, 322, 432, 180), "Security opponent")
         if self.mode != MODE_AI_VS_AI:
-            draw_lines(surface, pygame.Rect(48, 468, 400, 30),
-                       ["Guards and cameras follow their built-in rules."])
+            text = ("The Security AI directs the guards: alerts, door locks, sending a guard."
+                    if self.security == SECURITY_LEARNING
+                    else "Guards and cameras follow their built-in rules.")
+            draw_lines(surface, pygame.Rect(48, 468, 400, 30), [text])
             return
         if create_security_controller(self.current_setup()) is None:
             draw_placeholder(surface, pygame.Rect(48, 360, 400, 96),

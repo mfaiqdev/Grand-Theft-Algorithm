@@ -11,12 +11,12 @@ phase shows "Awaiting AI Integration" and no result is invented for it.
 
 import pygame
 
-from ai.controllers import create_thief_controller
+from ai.controllers import create_thief_controller, create_security_controller
 from environment.game import (
     ACTION_WAIT, ACTION_UP, ACTION_DOWN, ACTION_LEFT, ACTION_RIGHT,
     ALERT_NAMES, STATUS_PLAYING,
 )
-from environment.mission import current_objective, objective_progress
+from environment.mission import current_objective, objective_progress, SECURITY_LEARNING
 from environment.player import MAX_ENERGY
 from environment.session import MissionRun
 from gui.menu import ButtonMenu
@@ -77,7 +77,10 @@ class HumanVsAIScreen(ModeScreen):
     def _start_phase(self, phase):
         self.phase = phase
         controller = create_thief_controller(self.setup) if phase == PHASE_AI else None
-        self.run = MissionRun(self.setup, controller)     # a fresh copy of the vault
+        # Both turns face the same security, so the comparison stays fair.
+        security = (create_security_controller(self.setup)
+                    if self.setup.security == SECURITY_LEARNING else None)
+        self.run = MissionRun(self.setup, controller, security)   # a fresh copy of the vault
         self.renderer = Renderer(self.run.game)
         self.popup = None
         self.paused = False

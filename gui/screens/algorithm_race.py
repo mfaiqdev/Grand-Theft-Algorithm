@@ -17,7 +17,7 @@ import pygame
 
 from ai import controllers
 from algorithms import astar, bfs, greedy
-from environment.mission import current_objective
+from environment.mission import current_objective, SECURITY_LEARNING
 from environment.route_preview import preview_route
 from environment.session import MissionRun
 from gui.panels import draw_sentinel, draw_trap_detector
@@ -49,7 +49,9 @@ class RacePanel:
         self.title = title
         self.algorithm = algorithm          # None for the Q-learning thief
         self.color = color
-        self.run = MissionRun(setup, controllers.create_race_controller(name, setup))
+        security = (controllers.create_security_controller(setup)
+                    if setup.security == SECURITY_LEARNING else None)   # same for every racer
+        self.run = MissionRun(setup, controllers.create_race_controller(name, setup), security)
         self.renderer = Renderer(self.run.game)
         self.preview = None
         # Drawing four maps every frame is slow, so each panel keeps a picture

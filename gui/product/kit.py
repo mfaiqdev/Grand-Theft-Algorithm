@@ -34,6 +34,7 @@ BLUE = (80, 170, 240)
 WHITE = (255, 255, 255)
 GREY = (150, 140, 150)
 
+reduced = False             # the "reduced effects" setting: no flashes, flicker or pulsing
 _cache = {}
 _texts = {}                 # rendered lines of text; emptied when it grows past TEXT_LIMIT
 TEXT_LIMIT = 1500           # countdowns and counters make new lines all the time

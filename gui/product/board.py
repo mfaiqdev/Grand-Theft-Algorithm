@@ -188,6 +188,8 @@ class Board:
                              "to": centre(end), "age": 0.0, "life": 0.9, "word": "SQUEAK!", "tile": end})
 
     def flash(self, colour, life=0.35):
+        if kit.reduced:
+            return
         self.effects.append({"kind": "flash", "age": 0.0, "life": life, "colour": colour})
 
     def show(self, effect, thief_key):
@@ -298,7 +300,7 @@ class Board:
         """What every camera and guard sees: a bright fill with a brighter rim."""
         veil = kit.remember("beam_layer", lambda: pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA))
         veil.fill((0, 0, 0, 0))
-        pulse = int(14 * math.sin(time * 5))
+        pulse = 0 if kit.reduced else int(14 * math.sin(time * 5))
         groups = [(BEAM_CAMERA, camera.visible_tiles) for camera in game.security.cameras]
         groups += [(BEAM_CHASE if guard.mode == MODE_CHASE else BEAM_GUARD, guard.visible_tiles)
                    for guard in game.security.guards]

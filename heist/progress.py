@@ -9,7 +9,8 @@ environment variable GTA_SAVE_FILE can point somewhere else (the tests use it).
 import json
 import os
 
-from heist.crew import CREW_BY_KEY, GADGETS_BY_KEY, STARTING_GADGETS
+from heist.challenges import JOB_CHALLENGES, TOTAL_MEDALS
+from heist.crew import CREW, CREW_BY_KEY, GADGETS_BY_KEY, STARTING_GADGETS
 from heist.levels import LEVELS, LEVELS_BY_NUMBER
 
 FAILS_BEFORE_HELP = 2       # after this many failed tries the coach offers a hand
@@ -27,7 +28,10 @@ ACHIEVEMENTS = [
     ("human_in_loop", "Human in the Loop", "Escape The Last Cache before the rival AI."),
     ("full_time", "Full-Time Offer", "Finish all eight jobs."),
     ("senior", "Senior Thief", "Three stars on every job."),
+    ("perfectionist", "100% Test Coverage", "Earn every challenge medal."),
 ]
+STAT_KEYS = ("runs", "escapes", "game_overs", "captures", "loot", "loot_value", "gadgets", "moves",
+             "steps", "ticks", "spotted", "wrong_codes", "coach_runs")
 ACHIEVEMENT_NAMES = {key: (name, text) for key, name, text in ACHIEVEMENTS}
 
 
@@ -46,7 +50,12 @@ class Progress:
         self.load()
 
     def reset(self, save=True):
+        """Back to the first day: no clears, no stars, no trophies, no gadgets, no records.
+        Settings (volumes, mute, screen shake) live in another file and are not touched."""
         self.thief = "laibah"
+        self.medals = {}            # number -> challenge keys earned on that job
+        self.stats = {key: 0 for key in STAT_KEYS}      # career totals, counted from real runs
+        self.thief_runs = {thief.key: [0, 0] for thief in CREW}     # key -> [jobs played, escapes]
         self.jobs = {}              # number -> {"stars", "best_steps", "clears"}
         self.fails = {}             # number -> failed tries since the last clear
         self.gadgets = list(STARTING_GADGETS)
@@ -89,11 +98,21 @@ class Progress:
         known = {key for key, _name, _text in ACHIEVEMENTS}
         self.achievements = [a for a in data.get("achievements") or [] if a in known]
         self.tips_seen = [str(t) for t in data.get("tips_seen") or []]
+        for number, keys in dict(data.get("medals") or {}).items():
+            if str(number).isdigit() and int(number) in JOB_CHALLENGES:
+                self.medals[int(number)] = [k for k in keys if k in JOB_CHALLENGES[int(number)]]
+        for key in STAT_KEYS:
+            self.stats[key] = max(0, int(dict(data.get("stats") or {}).get(key, 0)))
+        for key, pair in dict(data.get("thief_runs") or {}).items():
+            if key in self.thief_runs:
+                self.thief_runs[key] = [max(0, int(pair[0])), max(0, int(pair[1]))]
 
     def save(self):
         data = {"thief": self.thief, "jobs": {str(n): e for n, e in self.jobs.items()},
                 "fails": {str(n): v for n, v in self.fails.items()}, "gadgets": self.gadgets,
-                "kit": self.kit, "achievements": self.achievements, "tips_seen": self.tips_seen}
+                "kit": self.kit, "achievements": self.achievements, "tips_seen": self.tips_seen,
+                "medals": {str(n): keys for n, keys in self.medals.items()}, "stats": self.stats,
+                "thief_runs": self.thief_runs}
         try:
             with open(self.path, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=2)
@@ -118,6 +137,21 @@ class Progress:
 
     def total_stars(self):
         return sum(self.stars(level.number) for level in LEVELS)
+
+    def medal_count(self, number=None):
+        if number is not None:
+            return len(self.medals.get(number, []))
+        return sum(len(keys) for keys in self.medals.values())
+
+    def completion(self):
+        """Share of everything there is to earn: clears, stars, medals and trophies (0 to 1)."""
+        have = self.cleared_count() + self.total_stars() + self.medal_count() + len(self.achievements)
+        return have / float(len(LEVELS) * 4 + TOTAL_MEDALS + len(ACHIEVEMENTS))
+
+    def favourite_thief(self):
+        """The thief with the most jobs played, or None before the first job."""
+        key = max(self.thief_runs, key=lambda k: self.thief_runs[k][0])
+        return key if self.thief_runs[key][0] else None
 
     def next_job(self):
         for level in LEVELS:
@@ -173,6 +207,38 @@ class Progress:
         self.save()
         return unlocked
 
+    def record_run(self, summary, thief_key):
+        """Add one finished job (won or lost) to the career totals."""
+        stats = self.stats
+        stats["runs"] += 1
+        stats["escapes"] += int(summary["won"])
+        stats["game_overs"] += int(not summary["won"])
+        stats["captures"] += summary["captures"]
+        stats["loot"] += summary["loot_count"]
+        stats["loot_value"] += summary["loot_value"]
+        stats["gadgets"] += summary["gadgets_used"]
+        stats["moves"] += summary["moves_used"]
+        stats["steps"] += summary["steps"]
+        stats["ticks"] += summary["ticks"]
+        stats["spotted"] += summary["times_seen"]
+        stats["wrong_codes"] += summary["pin_fails"]
+        stats["coach_runs"] += int(summary["assisted"])
+        if thief_key in self.thief_runs:
+            self.thief_runs[thief_key][0] += 1
+            self.thief_runs[thief_key][1] += int(summary["won"])
+        self.save()
+
+    def record_medals(self, number, keys):
+        """Store challenge medals.  Returns the ones that are new."""
+        have = self.medals.setdefault(number, [])
+        new = [key for key in keys if key in JOB_CHALLENGES.get(number, ()) and key not in have]
+        if new:
+            have.extend(new)
+            self.save()
+        elif not have:
+            del self.medals[number]
+        return new
+
     def award(self, keys):
         """Add achievements.  Returns the ones that are new."""
         new = [key for key in keys if key in ACHIEVEMENT_NAMES and key not in self.achievements]
@@ -214,4 +280,6 @@ def earned_achievements(progress, summary):
         earned.append("full_time")
     if all(progress.stars(level.number) == 3 for level in LEVELS):
         earned.append("senior")
+    if progress.medal_count() == TOTAL_MEDALS:
+        earned.append("perfectionist")
     return earned

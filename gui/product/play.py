@@ -37,7 +37,7 @@ from gui.audio import audio
 from gui.product import kit
 from gui.product.board import Board, BOARD_X, BOARD_Y, BOARD_W, BOARD_H, TILE, tile_at
 from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
-from heist import rating, writing
+from heist import challenges, rating, writing
 from heist.coach import Coach, coach_available
 from heist.crew import CREW_BY_KEY, GADGETS_BY_KEY
 from heist.game import (
@@ -136,6 +136,8 @@ class PlayScreen:
         self.menu = []              # buttons of the pause menu or the debrief
         self.selected = 0
         self.summary = None
+        self.medals_now = []        # challenge keys met on this run
+        self.new_medals = []
         self.new_trophies = []
         self.unlocked = None
         self.last_alert = 0
@@ -399,12 +401,12 @@ class PlayScreen:
         entries = [("RESUME", "resume"), ("RESTART JOB", "retry")]
         if coach_available():
             entries.append(("NEED A HAND? WATCH THE AI", "coach"))
-        entries += [("HOW TO PLAY", "how"), ("PICK A JOB", "jobs"), ("MAIN MENU", "home")]
-        self.menu = self._column(entries, 250)
+        entries += [("HOW TO PLAY", "how"), ("SETTINGS", "settings"), ("PICK A JOB", "jobs"), ("MAIN MENU", "home")]
+        self.menu = self._column(entries, 226, step=54)
 
     @staticmethod
-    def _column(entries, top, width=420, centre=WINDOW_WIDTH // 2):
-        return [kit.Button(label, action, (centre - width // 2, top + index * 58, width, 46), size=24)
+    def _column(entries, top, width=420, centre=WINDOW_WIDTH // 2, step=58):
+        return [kit.Button(label, action, (centre - width // 2, top + index * step, width, 46), size=24)
                 for index, (label, action) in enumerate(entries)]
 
     def _menu_event(self, event):
@@ -447,6 +449,8 @@ class PlayScreen:
             self.app.show_jobs()
         elif action == "how":
             self.app.show_how(self)
+        elif action == "settings":
+            self.app.show_settings(self)
         elif action == "home":
             self.app.show_home()
         elif action == "credits":
@@ -480,7 +484,7 @@ class PlayScreen:
         game = self.game
         if game.lights_out() and not game.is_over():
             target = 1.0
-        elif game.lights_warning() and self.phase == "play":
+        elif game.lights_warning() and self.phase == "play" and not kit.reduced:
             target = 0.55 if int(self.time * 16) % 3 == 0 else 0.0
             self.dark_amount = target
         else:
@@ -593,7 +597,12 @@ class PlayScreen:
             "beat_rival": bool(won and self.rival is not None and self.rival_steps is None),
             "stars": rating.stars(won, game.captures, steps, par, self.assisted),
             "grade": rating.grade(steps, par), "ticks": game.tick,
+            "loot_count": game.thief.loot_count if won else 0,
+            "loot_value": game.thief.loot_value if won else 0,
         }
+        progress.record_run(self.summary, self.thief.key)
+        self.medals_now = challenges.earned(self.level.number, self.summary)
+        self.new_medals = progress.record_medals(self.level.number, self.medals_now)
         daily = getattr(self.level, "daily", False)
         if won:
             self.unlocked = None if daily else progress.record_clear(self.level.number, self.summary["stars"], steps)
@@ -654,7 +663,7 @@ class PlayScreen:
             self._draw_keypad(surface)
         elif self.phase == "paused":
             kit.shade(surface)
-            kit.title(surface, "PAUSED", 76, (WINDOW_WIDTH // 2, 170))
+            kit.title(surface, "PAUSED", 76, (WINDOW_WIDTH // 2, 150))
             for index, button in enumerate(self.menu):
                 button.draw(surface, index == self.selected)
         elif self.phase == "over":
@@ -821,6 +830,12 @@ class PlayScreen:
         kit.text(surface, "NEW:  " + self.level.teaches, 18, kit.TEAL, (card.x + 42, y + 18), "midleft")
         par = rating.par_steps(self.level)
         kit.text(surface, f"Shortest possible route: {par} steps", 16, kit.PLUM, (card.x + 42, y + 48), "midleft")
+        have = self.app.progress.medals.get(self.level.number, [])
+        for index, (key, name, words) in enumerate(challenges.for_job(self.level.number)):
+            done = key in have
+            kit.star(surface, (card.x + 52, y + 80 + index * 22), 8, kit.YELLOW if done else (200, 184, 160))
+            kit.text(surface, f"{name}:  {words}", 14, kit.TEAL if done else kit.INK, (card.x + 70, y + 80 + index * 22),
+                     "midleft")
         note = pygame.Rect(card.x + 40, card.bottom - 190, 570, 120)
         kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
         kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 20), "midleft")
@@ -929,7 +944,16 @@ class PlayScreen:
             table = rating.planner_table(self.level)
             cells = "     ".join(f"{label}: {steps} steps, {explored} explored" for label, steps, explored in table)
             kit.text(surface, "Same job, no guards:  " + cells, 12, kit.PLUM, (x, card.y + 296), bold=False)
-            y = card.y + 330
+            jobs = challenges.for_job(self.level.number)
+            if jobs:
+                slot = x - 300
+                for key, name, _words in jobs:
+                    done = key in self.medals_now
+                    kit.star(surface, (slot + 8, card.y + 322), 8, kit.YELLOW if done else (200, 184, 160))
+                    label = name + ("  NEW!" if key in self.new_medals else "")
+                    kit.text(surface, label, 14, kit.TEAL if done else (150, 132, 130), (slot + 22, card.y + 322), "midleft")
+                    slot += 200
+            y = card.y + 352
             if self.unlocked:
                 gadget = GADGETS_BY_KEY[self.unlocked]
                 icon = kit.picture(f"props/{gadget.key}", 44)

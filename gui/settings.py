@@ -18,6 +18,8 @@ DEFAULTS = {
     "muted": False,
     "screen_shake": True,
     "story_seen": False,
+    "fullscreen": False,
+    "reduced_effects": False,       # no screen flashes, no flicker, no pulsing beams
 }
 VOLUME_KEYS = ("master_volume", "music_volume", "sfx_volume")
 

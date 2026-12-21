@@ -103,6 +103,28 @@ def dye_uniform(image, hue):
     return dyed
 
 
+def reshape(image, shape):
+    """
+    A copy of a picture with a different physique.  'shape' is a list of
+    (how far down, how wide) points; every row of the picture is widened or
+    narrowed about the middle by the width found between the two nearest points.
+    """
+    width, height = image.get_size()
+    widest = max(factor for _where, factor in shape)
+    canvas = pygame.Surface((int(width * widest) + 2, height), pygame.SRCALPHA)
+    for y in range(height):
+        where = y / float(max(1, height - 1))
+        factor = shape[-1][1]
+        for (top, top_factor), (bottom, bottom_factor) in zip(shape, shape[1:]):
+            if top <= where <= bottom:
+                factor = top_factor + (bottom_factor - top_factor) * (where - top) / max(1e-6, bottom - top)
+                break
+        row = pygame.transform.smoothscale(image.subsurface((0, y, width, 1)), (max(1, int(width * factor)), 1))
+        canvas.blit(row, ((canvas.get_width() - row.get_width()) // 2, y))
+    box = canvas.get_bounding_rect()
+    return canvas.subsurface((box.x, 0, max(1, box.width), height)).copy()
+
+
 def guard_picture(name, kind, flip=False, height=GUARD_HEIGHT):
     """A guard picture for his kind: its own uniform colour and its own build
     (the heavy one wide, the runner tall and thin, the new boy small)."""
@@ -110,6 +132,8 @@ def guard_picture(name, kind, flip=False, height=GUARD_HEIGHT):
         image = kit.picture(name, int(height * kind.tall), flip)
         if kind.uniform is not None:
             image = dye_uniform(image, kind.uniform)
+        if kind.shape:
+            return reshape(image, kind.shape)       # a real belly, real thin legs, real shoulders
         if kind.wide == 1.0:
             return image
         return pygame.transform.smoothscale(image, (int(image.get_width() * kind.wide), image.get_height()))

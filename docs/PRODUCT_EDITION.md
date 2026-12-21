@@ -286,7 +286,12 @@ coach does not use them either: the agent was trained without vents.
 
 **Six kinds of guard** (Home > The Guards). Each has his own uniform colour
 (the drawing's uniform is dyed in code, `dye_uniform` in `gui/product/board.py`),
-his own build and a letter above his head; the nervous one sweats.
+his own physique and a letter above his head; the nervous one sweats. The
+physique is not an even stretch: `reshape` in the same file widens or narrows
+the drawing row by row from a profile kept with each kind in `heist/crew.py`,
+so the heavy guard gets a real belly, the slim one thin legs on a taller body,
+the veteran broad shoulders, the nervous one is small. It is a look only; the
+rules in the table below are what change the game.
 
 | Guard | What is different |
 |---|---|

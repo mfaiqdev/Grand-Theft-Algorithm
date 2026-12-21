@@ -218,17 +218,20 @@ class GuardsScreen(Screen):
             card = pygame.Rect(40 + (index % 3) * 405, 124 + (index // 3) * 292, 390, 278)
             kit.panel(surface, card, kit.CREAM, radius=18)
             napping = kind.nap is not None and int(self.time / 2.5) % 2 == 0
-            image = guard_picture(f"guard/walk{0 if napping else frame}", kind, height=150)
-            surface.blit(image, image.get_rect(midbottom=(card.x + 84, card.y + 176)))
+            name = f"guard/walk{0 if napping else frame}"
+            image = guard_picture(name, kind, height=150)
+            if image.get_width() > 190:          # the widest one is drawn a touch smaller to stay in his box
+                image = guard_picture(name, kind, height=int(150 * 190 / image.get_width()))
+            surface.blit(image, image.get_rect(midbottom=(card.x + 100, card.y + 188)))
             if napping:
-                kit.text(surface, "Z z z", 20, kit.PLUM, (card.x + 120, card.y + 30), family="comic")
-            pygame.draw.circle(surface, kit.INK, (card.x + 150, card.y + 44), 15)
-            pygame.draw.circle(surface, kind.colour, (card.x + 150, card.y + 44), 12)
-            kit.text(surface, kind.badge, 16, kit.INK, (card.x + 150, card.y + 44))
-            x = card.x + 176
-            kit.text(surface, kind.name.upper(), 28, kit.INK, (x, card.y + 36), "midleft", family="comic")
-            kit.text(surface, kind.title, 14, kit.RED, (x, card.y + 62), "midleft")
-            kit.paragraph(surface, kind.text, 14, kit.INK, (x, card.y + 78, card.right - x - 16, 110), line_gap=5, bold=False)
+                kit.text(surface, "Z z z", 20, kit.PLUM, (card.x + 150, card.y + 22), family="comic")
+            x = card.x + 204
+            pygame.draw.circle(surface, kit.INK, (x + 12, card.y + 36), 14)
+            pygame.draw.circle(surface, kind.colour, (x + 12, card.y + 36), 11)
+            kit.text(surface, kind.badge, 15, kit.INK, (x + 12, card.y + 36))
+            kit.text(surface, kind.name.upper(), 25, kit.INK, (x + 32, card.y + 36), "midleft", family="comic")
+            kit.text(surface, kind.title, 13, kit.RED, (x, card.y + 62), "midleft")
+            kit.paragraph(surface, kind.text, 13, kit.INK, (x, card.y + 76, card.right - x - 14, 120), line_gap=5, bold=False)
             kit.text(surface, "HOW TO BEAT HIM", 13, kit.TEAL, (card.x + 20, card.y + 204), "midleft", family="comic")
             kit.paragraph(surface, kind.counter, 14, kit.INK, (card.x + 20, card.y + 216, card.width - 40, 56), line_gap=5)
         self.draw_buttons(surface)

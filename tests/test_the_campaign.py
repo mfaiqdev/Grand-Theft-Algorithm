@@ -1273,12 +1273,24 @@ class ScreenTests(unittest.TestCase):
         for index, one in enumerate(colours):
             for other in colours[index + 1:]:
                 self.assertGreater(sum(abs(a - b) for a, b in zip(one, other)), 40)       # clearly not the same
-        self.assertGreater(looks["heavy"][1][0], looks["regular"][1][0] * 1.25)          # wide
-        self.assertLess(looks["slim"][1][0], looks["regular"][1][0] * 0.85)              # thin
-        self.assertGreater(looks["slim"][1][1], looks["regular"][1][1])                  # and tall
-        self.assertLess(looks["nervous"][1][1], looks["regular"][1][1])                  # small
-        face = guard_picture("guard/walk0", GUARD_KINDS_BY_KEY["heavy"]).get_at((int(60 * 0.4 * 1.34), 12))
-        self.assertNotEqual(tuple(face)[3], 0)                                           # still a guard, not a blob
+        self.assertGreater(looks["heavy"][1][0], looks["regular"][1][0] * 1.5)           # really fat
+        self.assertLess(looks["slim"][1][0], looks["regular"][1][0] * 0.85)              # thin (torch arm included)
+        self.assertGreater(looks["slim"][1][1], looks["regular"][1][1] * 1.15)           # and tall
+        self.assertLess(looks["nervous"][1][1], looks["regular"][1][1] * 0.85)           # small
+        self.assertGreater(looks["veteran"][1][1], looks["regular"][1][1] * 1.1)         # tall
+
+        def belly_to_head(kind):
+            """Width at the belt against width at the cap: the heavy guard is fat, not just scaled up."""
+            image = guard_picture("guard/walk0", GUARD_KINDS_BY_KEY[kind])
+            mask = self.pygame.mask.from_surface(image)
+            width, height = image.get_size()
+            row = lambda y: sum(mask.get_at((x, y)) for x in range(width))
+            return row(int(height * 0.62)) / float(max(1, row(int(height * 0.14))))
+
+        self.assertGreater(belly_to_head("heavy"), belly_to_head("regular") * 1.3)
+        self.assertLess(belly_to_head("slim"), belly_to_head("regular") * 0.8)
+        for kind in GUARD_KINDS:                                                         # still a whole guard
+            self.assertGreater(self.pygame.mask.from_surface(guard_picture("guard/walk0", kind)).count(), 600)
 
     def test_text_cache_stays_bounded(self):
         from gui.product import kit

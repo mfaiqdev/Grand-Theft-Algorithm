@@ -101,7 +101,8 @@ class GuardKind:
     original Guard class is not changed, it is only asked to move more or less often."""
 
     def __init__(self, key, name, title, text, counter, badge, colour, wide=1.0, tall=1.0,
-                 rest_every=0, extra_every=0, sight=None, nap=None, calls_backup=False, uniform=None):
+                 rest_every=0, extra_every=0, sight=None, nap=None, calls_backup=False, uniform=None,
+                 shape=None):
         self.key = key
         self.name = name
         self.title = title
@@ -117,6 +118,10 @@ class GuardKind:
         self.nap = nap                      # (ticks asleep, ticks from one nap to the next) or None
         self.calls_backup = calls_backup
         self.uniform = uniform              # hue of his uniform in degrees (None = the original lavender)
+        # His physique: [(how far down the body, 0 = cap .. 1 = shoes; how wide there), ...].
+        # The drawing is widened or narrowed row by row between these points, so a belly
+        # can be big while the head stays a head.  None = stretch evenly by 'wide'.
+        self.shape = shape
 
 
 GUARD_KINDS = [
@@ -124,24 +129,29 @@ GUARD_KINDS = [
               "Walks his route, chases what he sees, goes home when he loses you. Lavender uniform.",
               "Stay out of the yellow beam.", "G", (176, 160, 240)),
     GuardKind("heavy", "Bhari Bhai", "Built like a vault door",
-              "Never says no to biryani. A third slower than the others, on patrol and in a chase. Wide, in rust orange.",
+              "Never says no to biryani. A third slower than the others, on patrol and in a chase. The big belly, in rust orange.",
               "Outrun him. Do not let him corner you: he fills a corridor.", "B", (242, 116, 60),
-              wide=1.34, tall=0.97, rest_every=3, uniform=18),
+              wide=1.34, tall=0.97, rest_every=3, uniform=18,
+              shape=[(0.0, 1.12), (0.28, 1.2), (0.46, 1.75), (0.70, 1.95), (0.84, 1.5), (1.0, 1.3)]),
     GuardKind("slim", "Tez Raftaar", "Runs marathons for fun",
-              "A third faster, but short-sighted: he sees 4 tiles, not 5. Tall and thin, in green.",
+              "A third faster, but short-sighted: he sees 4 tiles, not 5. Tall and thin as a pole, in green.",
               "Do not race him. Break his line of sight or stun him.", "T", (84, 214, 116),
-              wide=0.76, tall=1.1, extra_every=3, sight=4, uniform=135),
+              wide=0.76, tall=1.2, extra_every=3, sight=4, uniform=135,
+              shape=[(0.0, 0.86), (0.28, 0.8), (0.44, 0.52), (0.74, 0.5), (0.88, 0.58), (1.0, 0.7)]),
     GuardKind("sleepy", "Neend Nawab", "Employee of the nap",
               "Dozes off for 4 seconds, every 15. Asleep he sees nothing and catches nobody. An alarm wakes him. In sky blue.",
               "Wait for the Zzz, then walk right past.", "Z", (84, 214, 236),
-              nap=(32, 120), uniform=190),
+              nap=(32, 120), uniform=190, tall=0.96,
+              shape=[(0.0, 1.0), (0.46, 1.0), (0.66, 1.3), (0.8, 1.15), (1.0, 1.0)]),
     GuardKind("nervous", "Ghabra Gaya", "First week on the job",
               "The moment he sees you he radios every guard in the building. Small, sweating, in pink.",
               "Never let HIM be the one who spots you.", "!", (240, 104, 190),
-              wide=0.92, tall=0.92, calls_backup=True, uniform=322),
-    GuardKind("veteran", "Ustad Jee", "Thirty years of night shifts",
-              "Sees 7 tiles instead of 5. His beam is the long one. Big, in khaki.",
+              wide=0.8, tall=0.8, calls_backup=True, uniform=322,
+              shape=[(0.0, 0.9), (0.3, 0.8), (0.5, 0.72), (0.8, 0.72), (1.0, 0.8)]),
+    GuardKind("veteran", "Ustad Jee", "30 years of night shifts",
+              "Sees 7 tiles instead of 5. His beam is the long one. Tall, broad shoulders, in khaki.",
               "Keep walls between you. Smoke still works.", "U", (222, 214, 84),
-              wide=1.06, tall=1.06, sight=7, uniform=62),
+              wide=1.06, tall=1.14, sight=7, uniform=62,
+              shape=[(0.0, 1.05), (0.26, 1.1), (0.36, 1.45), (0.52, 1.35), (0.72, 1.05), (1.0, 1.1)]),
 ]
 GUARD_KINDS_BY_KEY = {kind.key: kind for kind in GUARD_KINDS}

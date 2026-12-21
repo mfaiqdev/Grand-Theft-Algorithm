@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 523 tests: the 439 that existed and
-84 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 524 tests: the 439 that existed and
+85 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign

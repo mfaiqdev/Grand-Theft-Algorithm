@@ -1091,6 +1091,25 @@ class ScreenTests(unittest.TestCase):
         self.assertIsInstance(self.app.screen, CareerScreen)
         self.frames(3)
 
+    def test_walk_frames_have_no_slivers_of_other_drawings(self):
+        """A piece of the neighbouring sprite used to show beside Faiq on the home screen."""
+        import glob
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "art")
+        frames = sorted(glob.glob(os.path.join(folder, "crew", "*walk*.png"))
+                        + glob.glob(os.path.join(folder, "guard", "walk*.png"))
+                        + glob.glob(os.path.join(folder, "crew", "*taunt*.png")))
+        self.assertEqual(len(frames), 15)
+        for path in frames:
+            image = self.pygame.image.load(path).convert_alpha()
+            parts = self.pygame.mask.from_surface(image, 0).connected_components()
+            biggest = max(part.count() for part in parts)
+            for part in parts:
+                if part.count() == biggest:
+                    continue
+                box = part.get_bounding_rects()[0]
+                at_the_edge = box.left <= 0 or box.right >= image.get_width()
+                self.assertFalse(at_the_edge and part.count() < 0.05 * biggest, os.path.basename(path))
+
     def test_text_cache_stays_bounded(self):
         from gui.product import kit
         for number in range(kit.TEXT_LIMIT + 200):

@@ -78,7 +78,7 @@ GADGETS = [
     Gadget("smoke", "Smoke", "Hides you inside a cloud for 3 seconds",
            "Guard sahib? Aap kahan hain?", ticks=24, amount=2),
     Gadget("mouse", "Mouse", "A wind-up mouse lures nearby guards away",
-           "One mouse. Two grown men.", ticks=0, amount=10),
+           "Ek chooha. Do guard. Zero dimagh.", ticks=0, amount=10),
     Gadget("jammer", "Jammer", "Switches every camera off for 9 seconds",
            "CCTV has left the chat.", ticks=72),
     Gadget("drink", "Drink", "Restores 45 energy",
@@ -86,7 +86,7 @@ GADGETS = [
     Gadget("id", "Keycard", "Cancels the alarm and calls the guards off",
            "Employee of the month. Somehow.", ticks=0),
     Gadget("emp", "EMP", "Freezes guards and cameras for 5 seconds",
-           "Have you tried turning it off and on?", ticks=40),
+           "Bijli gayi. Is baar meri marzi se.", ticks=40),
 ]
 GADGETS_BY_KEY = {gadget.key: gadget for gadget in GADGETS}
 STARTING_GADGETS = []                       # job 1 is played with the signature move only

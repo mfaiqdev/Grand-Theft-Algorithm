@@ -264,7 +264,7 @@ class JobsScreen(Screen):
         if level is not None:
             if progress.is_unlocked(level.number):
                 best = progress.best_steps(level.number)
-                extra = f"A* par {rating.par_steps(level)} steps" + (f"   /   your best {best}" if best else "")
+                extra = f"shortest route {rating.par_steps(level)} steps" + (f"   /   your best {best}" if best else "")
                 kit.text(surface, level.tagline, 19, kit.CREAM, (CX, 556), family="bubble")
                 kit.text(surface, "New here: " + level.teaches + "   /   " + extra, 15, kit.MINT, (CX, 586))
             else:
@@ -300,7 +300,7 @@ class KitScreen(Screen):
         surface.blit(kit.sunburst(kit.PLUM), (0, 0))
         kit.title(surface, "TOOLKIT", 64, (CX, 56))
         progress = self.app.progress
-        packed = progress.packed_kit(self.thief) if not progress.kit else progress.kit
+        packed = progress.packed_kit(self.thief)
         kit.text(surface, f"{self.thief.name} carries {self.thief.gadget_slots} gadgets   /   each works once per job   /   "
                  "click to pack or unpack", 16, kit.CREAM, (CX, 112))
         for index, (gadget, card) in enumerate(zip(GADGETS, self.cards)):
@@ -332,10 +332,10 @@ HOW_ROWS = [
     ("Q", "Your signature move stuns guards. It needs a guard in reach and then a cooldown."),
     ("1 - 4", "Gadgets. Each works once per job. Pack them on the Toolkit screen."),
     ("E", "At a keypad lock: type the PIN instead of fetching the key."),
-    ("G", "Show the live A* route to your next objective."),
-    ("T", "Tech notes: Trap Detector, Security AI and the AI coach's Q-values."),
+    ("G  /  T", "G draws the live route to your next objective. T opens the tech notes for the curious."),
+    ("POWER CUT", "Bijli gayi! For a few seconds you see only guards, cameras and their beams. It comes back."),
     ("STUCK?", "Pause (P) and pick 'Need a hand?'. The trained Thief AI plays the job. Space takes over."),
-    ("STARS", "Escape. Escape without losing a life. Do it within 1.6 x the A* par."),
+    ("STARS", "Escape. Escape without losing a life. Do it in at most 1.6 times the shortest route."),
 ]
 
 

@@ -37,36 +37,49 @@ REJECTIONS = [
 
 CAUGHT_LINES = [
     "Uncle wants a word.",
+    "Pakray gaye. Ammi ko mat batana.",
     "Segmentation fault (guard dumped).",
+    "Oye hoye. Yeh plan mein nahi tha.",
     "Unhandled exception: GuardInTheWay.",
-    "That was a feature, not a bug.",
+    "Beta, yeh kya ho raha hai?",
     "Have you tried not being seen?",
     "Null pointer. The pointer was you.",
 ]
 
 GAME_OVER_LINES = [
-    "Out of lives. Out of excuses.",
+    "Teen dafa pakray gaye. Ab ghar chalo.",
     "The bank thanks you for your application.",
-    "Three strikes. Even try/except has limits.",
+    "Log kya kahenge? Even try/except has limits.",
 ]
 
 WIN_LINES = {
-    "laibah": ["Sole purpose achieved.", "Compiled. Zero warnings.", "Silent exit, code 0."],
-    "sarah": ["Roti pending. Guard done.", "Bug reported. Bounty collected.", "Severity: critical. Payout: satisfying."],
-    "faiq": ["Mint condition.", "Application #128: accepted.", "Houston, we have the funds."],
+    "laibah": ["Sole purpose achieved.", "Kaam ho gaya. Kisi ko pata bhi nahi chala.", "Silent exit, code 0."],
+    "sarah": ["Roti pending. Guard done.", "Bounty mil gayi. Shukriya, bank walo.", "Severity: critical. Payout: satisfying."],
+    "faiq": ["Mint condition.", "Application #128: accepted.", "Doston, paisa aa gaya."],
 }
 
 IDLE_LINES = [
     "One note. Even you can do this.",
     "CS lelo. Paisa hi paisa hai.",
     "Bas, confidence dekho.",
+    "Jaldi karo, guard so nahi raha.",
     "A* would already be there.",
-    "Ammi, I am working late.",
+    "Ammi, aaj late ho jaunga. Office ka kaam hai.",
+]
+
+POWER_OUT_LINES = [
+    "Bijli gayi! Sirf torch aur camera nazar aa rahe hain.",
+    "Load-shedding. For once, on schedule.",
+    "Andhera. Guards ki torch dekho aur bach ke niklo.",
+]
+POWER_BACK_LINES = [
+    "Bijli aa gayi. Shukar hai.",
+    "Lights on. Act natural.",
 ]
 
 COACH_LINES = [
-    "Watch and learn. Emphasis on learn.",
-    "This is what 20,000 practice games looks like.",
+    "Dekho aur seekho. Emphasis on seekho.",
+    "This is what a lot of practice games looks like.",
     "I picked a goal with my Q-table. You picked that wall.",
 ]
 

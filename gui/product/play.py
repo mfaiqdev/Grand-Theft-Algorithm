@@ -34,7 +34,9 @@ from heist.coach import Coach, coach_available
 from heist.crew import CREW_BY_KEY, GADGETS_BY_KEY
 from heist.game import (
     HeistGame, LIVES, EVENT_LIFE_LOST, EVENT_DOOR_RELOCKED, EVENT_POWER_OUT, EVENT_POWER_BACK,
+    EVENT_LOCK_PUZZLE,
 )
+from gui.risk_overlay import RiskOverlay
 from heist.levels import LEVELS, LEVELS_BY_NUMBER
 from heist.progress import earned_achievements, ACHIEVEMENT_NAMES
 
@@ -66,7 +68,7 @@ EVENT_WORDS = {
 }
 DARK_FADE = 3.0             # how fast the lights go out and come back (per second)
 GADGET_SOUNDS = {"smoke": "smoke", "mouse": "squeak", "jammer": "jam", "drink": "gulp",
-                 "id": "beep_ok", "emp": "zap"}
+                 "id": "beep_ok", "emp": "zap", "uv": "beep_ok", "decoy": "jam"}
 ALERT_WORDS = ["ALL QUIET", "SUSPICIOUS", "ALARM!"]
 ALERT_COLOURS = [kit.MINT, kit.YELLOW, kit.RED]
 
@@ -113,6 +115,12 @@ class PlayScreen:
         self.moved = False
         self.pin_text = ""
         self.pin_shake = 0.0
+        self.pin_mode = "code"      # "code" (key in hand) or "riddle" (keypad lock, no key)
+        self.pin_door = None
+        self.pin_length = 4
+        self.risk = None            # the learned-risk heat map (H), made when first asked for
+        self.show_risk = False
+        self.safe_moves = ""
         self.menu = []              # buttons of the pause menu or the debrief
         self.selected = 0
         self.summary = None
@@ -200,9 +208,15 @@ class PlayScreen:
         elif key == pygame.K_g:
             self.show_route = not self.show_route
             audio.play("ui_toggle")
+        elif key == pygame.K_h:
+            self.show_risk = not self.show_risk
+            if self.show_risk and self.risk is None:
+                self.risk = RiskOverlay(self.game)
+            audio.play("ui_toggle")
         elif self.coach:
             if key == pygame.K_SPACE:
                 self.coach = None
+                self.game.auto_locks = False        # from here on the locks ask their code again
                 self.say("Your turn. No pressure.", 4.0)
                 audio.play("ui_confirm")
         elif key in MOVE_KEYS:
@@ -229,7 +243,7 @@ class PlayScreen:
         tile = tile_at(position)
         if tile is None or self.coach:
             return
-        if self.game.pin_door_in_reach() == tile:
+        if tile in (self.game.pin_door_in_reach(), self.game.lock_in_reach() if self.game.thief.has_key else None):
             self._open_keypad()
             return
         path = astar.find_path(self.game.vault, self.game.thief.position, tile, through_locked_doors=True)
@@ -268,39 +282,79 @@ class PlayScreen:
         for effect in self.game.pop_effects():
             self.board.show(effect, self.thief.key)
 
-    # -- keypad -----------------------------------------------------------------
+    # -- the lock dialog ----------------------------------------------------------
+    # Two kinds: "code" (you hold the key: type the tag's code the way this lock wants
+    # it) and "riddle" (no key, a keypad lock: answer the three DSA clues).
     def _open_keypad(self):
-        if self.game.pin_door_in_reach() is None:
-            if self.level.pin:
+        game = self.game
+        door = game.lock_in_reach()
+        if door is not None and game.thief.has_key:
+            self.pin_mode, self.pin_door, self.pin_length = "code", door, len(game.code)
+        elif game.pin_door_in_reach() is not None:
+            self.pin_mode, self.pin_door, self.pin_length = "riddle", game.pin_door_in_reach(), len(self.level.pin_code)
+        else:
+            if door is not None:
+                self.say("Taala. You need the gold key for this lock.", 3.0)
+            elif self.level.pin:
                 self.say("Stand next to the red lock to use the keypad.", 3.0)
             return
         self.phase = "pin"
         self.pin_text = ""
         self.held = []
-        self.path = []
         audio.play("ui_toggle")
 
+    def _keypad_buttons(self):
+        """[(label, rect)] of the clickable keys: 1-9, delete, 0, OK."""
+        labels = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "OK"]
+        left, top = 760, 250
+        return [(label, pygame.Rect(left + (index % 3) * 78, top + (index // 3) * 66, 68, 56))
+                for index, label in enumerate(labels)]
+
     def _pin_event(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for label, rect in self._keypad_buttons():
+                if rect.collidepoint(event.pos):
+                    self._pin_press(label)
+            return
         if event.type != pygame.KEYDOWN:
             return
         if event.key == pygame.K_ESCAPE:
             self.phase = "play"
+            self.path = []
         elif event.key == pygame.K_BACKSPACE:
-            self.pin_text = self.pin_text[:-1]
+            self._pin_press("DEL")
         elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            if len(self.pin_text) == len(self.level.pin_code):
-                opened = self.game.try_pin(self.pin_text)
-                audio.play("unlock" if opened else "beep_bad")
-                self._show_effects()
-                if opened:
-                    self.phase = "play"
-                    self.say("Finally, an interview that went well.", 4.0)
-                else:
-                    self.pin_text = ""
-                    self.pin_shake = 0.4
-        elif event.unicode.isdigit() and len(self.pin_text) < len(self.level.pin_code):
-            self.pin_text += event.unicode
+            self._pin_press("OK")
+        elif event.unicode.isdigit():
+            self._pin_press(event.unicode)
+
+    def _pin_press(self, label):
+        if label == "DEL":
+            self.pin_text = self.pin_text[:-1]
             audio.play("keytap")
+        elif label == "OK":
+            if len(self.pin_text) == self.pin_length:
+                self._pin_submit()
+        elif len(self.pin_text) < self.pin_length:
+            self.pin_text += label
+            audio.play("keytap")
+
+    def _pin_submit(self):
+        game = self.game
+        if self.pin_mode == "code":
+            opened = game.solve_lock(self.pin_text, self.pin_door)
+        else:
+            opened = game.try_pin(self.pin_text)
+        audio.play("unlock" if opened else "beep_bad")
+        self._show_effects()
+        if opened:
+            self.phase = "play"
+            audio.play("door_unlock")
+            self.say("Khul ja sim sim." if self.pin_mode == "code" else "Finally, an interview that went well.", 4.0)
+            self.tip(rules.EVENT_DOOR_UNLOCKED)
+        else:
+            self.pin_text = ""
+            self.pin_shake = 0.4
 
     # -- menus -------------------------------------------------------------------
     def _pause(self):
@@ -425,7 +479,8 @@ class PlayScreen:
         if self.path and game.thief.position == self.path[0]:
             self.path.pop(0)
         elif self.path and game.thief.position == before \
-                and rules.EVENT_DOOR_UNLOCKED not in info["events"]:
+                and rules.EVENT_DOOR_UNLOCKED not in info["events"] \
+                and EVENT_LOCK_PUZZLE not in info["events"]:
             self.path = []                      # a wall, a lock or a guard got in the way
         if game.thief.position != before:
             audio.step(0.5)
@@ -448,6 +503,8 @@ class PlayScreen:
             state = game.get_state()            # the detector counts full-price steps, so
             state["thief"]["energy"] = min(100.0, game.thief.energy / self.thief.energy_scale)
             self.trap_ok = self.trap.can_finish(state)      # Sarah's cheaper steps are scaled in
+            if self.tech:
+                self.safe_moves = ", ".join(rules.ACTION_NAMES[action] for action in self.trap.safe_actions(state))
         self.route = self._plan_route() if (self.show_route or self.tech) else None
         if game.is_over():
             self._finish()
@@ -469,8 +526,14 @@ class PlayScreen:
                 self.say(writing.pick(writing.POWER_BACK_LINES), 3.0)
             if event == rules.EVENT_DOOR_LOCKED and self.game.pin_door_in_reach() and not self.coach:
                 self.say("Taala. No key? Press E and crack the keypad.", 4.0)
-            if event == EVENT_DOOR_RELOCKED and self.security_ai:
-                self.say("Security AI: LOCK DOOR. It learned that one in training.", 4.0)
+            if event == EVENT_LOCK_PUZZLE and not self.coach:
+                self._open_keypad()
+            if event == EVENT_DOOR_RELOCKED:
+                self.board.say("LOCKDOWN!", position, kit.ORANGE)
+                if self.security_ai:
+                    self.say("Security AI: LOCK DOOR. It learned that one in training.", 4.0)
+                elif self.speech_time < 6.0:
+                    self.say("Lockdown! Darwaza band. It opens again in a few seconds.", 4.0)
             if event == EVENT_LIFE_LOST:
                 self.phase = "capture"
                 self.phase_time = 0.0
@@ -531,7 +594,8 @@ class PlayScreen:
         alpha = self.clock / TICK if self.phase == "play" else 1.0
         cursor = self.cursor if self.phase == "play" and not self.coach else None
         self.board.draw(surface, game, alpha, self.time, self.route if self.show_route else None,
-                        self.rival, cursor, self.dark_amount)
+                        self.rival, cursor, self.dark_amount, self._draw_risk if self.show_risk else None)
+        self._draw_chips(surface)
         self._draw_top(surface)
         self._draw_left(surface)
         self._draw_right(surface)
@@ -555,6 +619,31 @@ class PlayScreen:
                 button.draw(surface, index == self.selected)
         elif self.phase == "over":
             self._draw_debrief(surface)
+
+    def _draw_risk(self, surface):
+        """The Random Forest's tile risk, drawn under the people (H)."""
+        self.risk.update((WINDOW_WIDTH, WINDOW_HEIGHT),
+                         lambda x, y: pygame.Rect(BOARD_X + x * TILE, BOARD_Y + y * TILE, TILE, TILE))
+        self.risk.draw(surface)
+
+    def _draw_chips(self, surface):
+        """Small timers for whatever is switched on right now."""
+        game, chips = self.game, []
+        if game.security.jam > 0:
+            chips.append((f"CAMERAS OFF {game.security.jam / 8.0:.0f}s", kit.BLUE))
+        if game.security.smoke is not None:
+            chips.append((f"SMOKE {game.security.smoke[2] / 8.0:.0f}s", kit.CREAM))
+        if game.decoy is not None:
+            chips.append((f"DECOY {game.decoy[1] / 8.0:.0f}s", kit.BLUE))
+        if game.code_revealed:
+            chips.append(("UV: " + (game.lock_answer() if game.thief.has_key or not self.level.pin else self.level.pin_code), kit.PURPLE))
+        if self.show_risk:
+            status = self.risk.status if self.risk else "loading"
+            chips.append(("RISK MAP" if status == "ready" else "RISK MAP: " + status.upper(), kit.ORANGE))
+        x = BOARD_X + BOARD_W // 2 - (len(chips) - 1) * 95
+        for words, colour in chips:
+            kit.text(surface, words, 17, colour, (x, BOARD_Y + 20), family="comic", outline=kit.INK)
+            x += 190
 
     def _draw_top(self, surface):
         game = self.game
@@ -586,7 +675,8 @@ class PlayScreen:
         kit.text(surface, str(int(game.thief.energy)), 15, kit.MINT if energy > 0.3 else kit.RED, (x, 230))
         key = kit.picture("props/key", 36) if game.thief.has_key else kit.dimmed("props/key", 36)
         surface.blit(key, key.get_rect(center=(x, 300)))
-        kit.text(surface, "GOT IT" if game.thief.has_key else "KEY", 13, kit.CREAM, (x, 332), family="comic")
+        kit.text(surface, "CODE " + game.code if game.thief.has_key else "KEY", 13,
+                 kit.YELLOW if game.thief.has_key else kit.CREAM, (x, 332), family="comic")
         gold = kit.picture("props/gold", 34) if game.thief.has_loot else kit.dimmed("props/gold", 34)
         surface.blit(gold, gold.get_rect(center=(x, 388)))
         kit.text(surface, f"LOOT x{game.thief.loot_count}", 13, kit.CREAM, (x, 418), family="comic")
@@ -637,7 +727,7 @@ class PlayScreen:
         rect = pygame.Rect(BOARD_X, y - 15, max(300, width), 30)
         kit.panel(surface, rect, kit.CREAM if self.speech_time > 0 else kit.PAPER, radius=10, drop=3, width=3)
         kit.text(surface, words, size, kit.INK, rect.center, family="bubble")
-        hint = "G route   T tech notes   P pause"
+        hint = "G route   H risk map   T tech notes   P pause"
         if not self.trap_ok:
             kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
                      (BOARD_X + BOARD_W, y), "midright")
@@ -650,6 +740,8 @@ class PlayScreen:
             lines.append((f"A* to objective: {len(self.route) - 1} moves", kit.MINT))
         lines.append(("Trap Detector (DFS): " + ("can still finish" if self.trap_ok else "TRAPPED"),
                       kit.MINT if self.trap_ok else kit.RED))
+        if self.safe_moves:
+            lines.append(("   safe moves: " + self.safe_moves, kit.CREAM))
         lines.append((f"Alert: {ALERT_NAMES[self.game.alert_level]}   tick {self.game.tick}", kit.CREAM))
         if self.security_ai:
             lines.append(("Security AI (Q-learning): " + SECURITY_ACTION_NAMES[self.security_ai.last_action], kit.PINK))
@@ -713,23 +805,50 @@ class PlayScreen:
                  kit.CREAM, (WINDOW_WIDTH // 2, 630), family="comic")
 
     def _draw_keypad(self, surface):
+        game = self.game
         kit.shade(surface, 170)
         shake = int(self.pin_shake * 40 * (1 if int(self.time * 40) % 2 else -1))
-        card = pygame.Rect(300 + shake, 130, 680, 460)
+        card = pygame.Rect(230 + shake, 110, 820, 500)
         kit.panel(surface, card, kit.CREAM, radius=22)
-        kit.title(surface, "CRACK THE KEYPAD", 54, (card.centerx, card.y + 56), kit.YELLOW)
-        kit.text(surface, "The technical interview you were promised.", 16, kit.PLUM, (card.centerx, card.y + 100),
-                 family="bubble")
-        for index, (clue, _digit) in enumerate(self.level.pin["clues"]):
-            kit.text(surface, f"Digit {index + 1}:  {clue}", 17, kit.INK, (card.x + 50, card.y + 150 + index * 38), "midleft")
-        for index in range(len(self.level.pin_code)):
-            box = pygame.Rect(card.centerx - 120 + index * 84, card.y + 280, 72, 84)
-            kit.panel(surface, box, kit.PLUM_DARK, radius=12, drop=4)
+        code = self.pin_mode == "code"
+        kit.title(surface, "UNLOCK THE VAULT" if code else "CRACK THE KEYPAD", 52, (card.centerx, card.y + 52), kit.YELLOW)
+        left = card.x + 40
+        if code:
+            tag = pygame.Rect(left, card.y + 120, 400, 130)
+            kit.panel(surface, tag, kit.PAPER, radius=12, drop=4, width=3)
+            icon = kit.picture("props/key", 54)
+            surface.blit(icon, icon.get_rect(center=(tag.x + 60, tag.centery)))
+            kit.text(surface, "KEY TAG", 16, kit.RED, (tag.x + 120, tag.y + 30), "midleft", family="comic")
+            kit.text(surface, "  ".join(game.code), 52, kit.INK, (tag.x + 120, tag.y + 80), "midleft", family="comic")
+            kit.paragraph(surface, game.lock_question(), 20, kit.INK, (left, card.y + 276, 400, 90), line_gap=8)
+            kit.text(surface, "Definitely confidential.", 14, kit.PLUM, (left, card.y + 370), "midleft", family="bubble")
+            answer = game.lock_answer()
+        else:
+            kit.text(surface, "No key? Then it is the technical interview.", 16, kit.PLUM, (left, card.y + 110), "midleft",
+                     family="bubble")
+            for index, (clue, _digit) in enumerate(self.level.pin["clues"]):
+                kit.text(surface, f"Digit {index + 1}", 16, kit.RED, (left, card.y + 150 + index * 62), "midleft", family="comic")
+                kit.paragraph(surface, clue, 16, kit.INK, (left, card.y + 162 + index * 62, 420, 40), line_gap=4)
+            answer = self.level.pin_code
+        if game.code_revealed:
+            kit.text(surface, "UV TORCH:  the answer is  " + answer, 18, kit.PURPLE, (left, card.y + 402), "midleft", family="comic")
+        slots = self.pin_length
+        for index in range(slots):
+            box = pygame.Rect(card.x + 500 + index * (252 // slots) + (4 - slots) * 4, card.y + 76, 252 // slots - 8, 56)
+            kit.panel(surface, box, kit.PLUM_DARK, radius=10, drop=3, width=3)
             digit = self.pin_text[index] if index < len(self.pin_text) else ("_" if int(self.time * 2) % 2 else "")
-            kit.text(surface, digit, 46, kit.MINT, box.center, family="comic")
-        kit.text(surface, "Type the digits   /   Enter confirms   /   Esc cancels", 15, kit.PLUM,
-                 (card.centerx, card.bottom - 48))
-        kit.text(surface, "A wrong code raises the alert.", 14, kit.RED, (card.centerx, card.bottom - 24))
+            kit.text(surface, digit, 36, kit.MINT, box.center, family="comic")
+        pointer = pygame.mouse.get_pos()
+        for label, rect in self._keypad_buttons():
+            rect = rect.move(shake, 0)
+            fill = kit.GREEN if label == "OK" else (kit.RED if label == "DEL" else kit.CREAM)
+            if rect.collidepoint(pointer):
+                fill = kit.YELLOW
+            kit.panel(surface, rect, fill, radius=10, drop=4, width=3)
+            kit.text(surface, label, 26 if len(label) == 1 else 18, kit.INK, rect.center, family="comic")
+        kit.text(surface, "Type or click the digits   /   Enter confirms   /   Esc steps back", 15, kit.PLUM,
+                 (card.centerx, card.bottom - 46))
+        kit.text(surface, "A wrong code raises the alert.", 14, kit.RED, (card.centerx, card.bottom - 22))
 
     def _draw_debrief(self, surface):
         summary = self.summary

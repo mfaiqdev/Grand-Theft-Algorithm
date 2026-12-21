@@ -283,18 +283,22 @@ class KitScreen(Screen):
     def __init__(self, app):
         super().__init__(app)
         self.thief = CREW_BY_KEY[app.progress.thief]
-        self.cards = [pygame.Rect(140 + (index % 3) * 340, 150 + (index // 3) * 216, 320, 196)
+        self.cards = [pygame.Rect(58 + (index % 4) * 294, 146 + (index // 4) * 222, 280, 204)
                       for index in range(len(GADGETS))]
         self.buttons = [Button("", gadget.key, card, enabled=gadget.key in app.progress.gadgets)
                         for gadget, card in zip(GADGETS, self.cards)]
-        self.buttons += [Button("DONE", "back", (CX - 110, 640, 220, 46), size=24), self.back_button()]
+        self.buttons += [Button("DONE", "back", (CX - 110, 646, 220, 46), size=24), self.back_button()]
         self.unlock_job = {level.unlocks: level.number for level in LEVELS if level.unlocks}
 
     def on_action(self, action):
         if action == "back":
             self.app.show_jobs()
-        else:
-            self.app.progress.toggle_gadget(action, self.thief.gadget_slots)
+            return
+        progress = self.app.progress
+        full = action not in progress.kit and len(progress.packed_kit(self.thief)) >= self.thief.gadget_slots
+        progress.toggle_gadget(action, self.thief.gadget_slots)
+        if full:
+            audio.play("door_denied")               # no pocket left: unpack something first
 
     def draw(self, surface):
         surface.blit(kit.sunburst(kit.PLUM), (0, 0))
@@ -302,24 +306,25 @@ class KitScreen(Screen):
         progress = self.app.progress
         packed = progress.packed_kit(self.thief)
         kit.text(surface, f"{self.thief.name} carries {self.thief.gadget_slots} gadgets   /   each works once per job   /   "
-                 "click to pack or unpack", 16, kit.CREAM, (CX, 112))
+                 f"click to pack or unpack   /   {len(packed)} of {self.thief.gadget_slots} packed", 16, kit.CREAM, (CX, 112))
         for index, (gadget, card) in enumerate(zip(GADGETS, self.cards)):
             owned = gadget.key in progress.gadgets
             is_packed = owned and gadget.key in packed
             fill = kit.YELLOW if is_packed else (kit.CREAM if owned else (150, 136, 140))
             kit.panel(surface, card, fill, radius=16, width=6 if index == self.selected else 4)
-            icon = kit.picture(f"props/{gadget.key}", 84) if owned else kit.dimmed(f"props/{gadget.key}", 84)
-            surface.blit(icon, icon.get_rect(center=(card.x + 70, card.y + 78)))
-            kit.text(surface, gadget.name.upper(), 28, kit.INK, (card.x + 132, card.y + 40), "midleft", family="comic")
+            size = 64 if kit.picture(f"props/{gadget.key}", 64).get_width() <= 72 else 44     # wide pictures: smaller
+            icon = kit.picture(f"props/{gadget.key}", size) if owned else kit.dimmed(f"props/{gadget.key}", size)
+            surface.blit(icon, icon.get_rect(center=(card.x + 52, card.y + 50)))
+            kit.text(surface, gadget.name.upper(), 26, kit.INK, (card.x + 96, card.y + 50), "midleft", family="comic")
             if owned:
-                kit.paragraph(surface, gadget.text, 15, kit.INK, (card.x + 132, card.y + 64, 172, 80), line_gap=5)
+                kit.paragraph(surface, gadget.text, 15, kit.INK, (card.x + 20, card.y + 96, card.width - 40, 70), line_gap=5)
                 slot = packed.index(gadget.key) + 1 if is_packed else 0
                 kit.text(surface, f"PACKED  /  KEY {slot}" if is_packed else "IN THE CUPBOARD", 15,
-                         kit.TEAL if is_packed else kit.PLUM, (card.centerx, card.bottom - 26), family="comic")
+                         kit.TEAL if is_packed else kit.PLUM, (card.centerx, card.bottom - 24), family="comic")
             else:
                 kit.paragraph(surface, f"Finish job {self.unlock_job.get(gadget.key, 0):02d} to unlock.", 15,
-                              (70, 58, 68), (card.x + 132, card.y + 70, 172, 80))
-        kit.text(surface, f"Signature move (Q):  {self.thief.move_name}  -  always with you", 16, kit.MINT, (CX, 604))
+                              (70, 58, 68), (card.x + 20, card.y + 100, card.width - 40, 60))
+        kit.text(surface, f"Signature move (Q):  {self.thief.move_name}  -  always with you", 16, kit.MINT, (CX, 616))
         for button in self.buttons[len(GADGETS):]:
             button.draw(surface, self.buttons.index(button) == self.selected)
 
@@ -329,10 +334,10 @@ HOW_ROWS = [
     ("THE JOB", "Gold key, red lock, loot, green exit. One piece of loot is enough."),
     ("STAY HIDDEN", "Purple tiles are camera beams, yellow tiles are what a guard sees. Do not stand in them."),
     ("LIVES", "Three per job. Caught? You lose one and carry on from that very tile while the guards are dazed."),
-    ("Q", "Your signature move stuns guards. It needs a guard in reach and then a cooldown."),
-    ("1 - 4", "Gadgets. Each works once per job. Pack them on the Toolkit screen."),
-    ("E", "At a keypad lock: type the PIN instead of fetching the key."),
-    ("G  /  T", "G draws the live route to your next objective. T opens the tech notes for the curious."),
+    ("Q  /  1 - 4", "Q is your signature stun (needs a guard in reach, then cools down). 1-4 use your packed gadgets."),
+    ("LOCKS", "The key's tag has a code; the red lock asks for it its own way. No key? Some locks take a PIN riddle (E)."),
+    ("LOCKDOWN", "In an alarm, security can shut the door you opened. It reopens by itself and then needs a rest."),
+    ("G  H  T", "G draws the route, H colours the floor by learned risk, T opens the tech notes."),
     ("POWER CUT", "Bijli gayi! For a few seconds you see only guards, cameras and their beams. It comes back."),
     ("STUCK?", "Pause (P) and pick 'Need a hand?'. The trained Thief AI plays the job. Space takes over."),
     ("STARS", "Escape. Escape without losing a life. Do it in at most 1.6 times the shortest route."),

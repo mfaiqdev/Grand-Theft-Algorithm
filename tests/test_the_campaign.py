@@ -20,7 +20,8 @@ from algorithms.route_follower import RouteFollower
 from algorithms.trap_detector import GameTrapDetector
 from environment import vault_generator
 from environment.game import (
-    Game, ACTION_WAIT, ACTION_RIGHT, STATUS_WON, STATUS_CAUGHT, STATUS_PLAYING, ALERT_CALM,
+    Game, ACTION_WAIT, ACTION_RIGHT, ACTION_DOWN, ACTION_UP, STATUS_WON, STATUS_CAUGHT, STATUS_PLAYING,
+    ALERT_CALM, ALERT_ALARM, DOOR_LOCK_TICKS, DOOR_COOLDOWN_TICKS, EVENT_DOOR_UNLOCKED,
 )
 from environment.security import MODE_CHASE
 from environment.vault import Vault
@@ -30,7 +31,7 @@ from heist.coach import Coach
 from heist.crew import CREW, CREW_BY_KEY, GADGETS
 from heist.game import (
     HeistGame, LIVES, DAZE_TICKS, EVENT_LIFE_LOST, EVENT_POWER_OUT, EVENT_POWER_BACK,
-    POWER_WARNING_TICKS,
+    POWER_WARNING_TICKS, EVENT_LOCK_PUZZLE, EVENT_DOOR_RELOCKED, LOCK_PUZZLES,
 )
 from heist.levels import LEVELS, LEVELS_BY_NUMBER, daily_level, install
 from heist.progress import Progress, earned_achievements, ACHIEVEMENTS
@@ -296,9 +297,147 @@ class MoveAndGadgetTests(unittest.TestCase):
         self.assertEqual(laibah.security.notice_range, 4)
 
     def test_gadget_list_is_complete(self):
-        self.assertEqual(len(GADGETS), 6)
+        self.assertEqual(len(GADGETS), 8)
         unlocks = [level.unlocks for level in LEVELS if level.unlocks]
         self.assertEqual(sorted(unlocks), sorted(gadget.key for gadget in GADGETS))
+
+
+class LockPuzzleTests(unittest.TestCase):
+    """Job 1: the red lock is at (11, 8); the thief stands above it in the hallway with the key."""
+
+    def at_the_lock(self, level=1, **options):
+        game = HeistGame(LEVELS_BY_NUMBER[level], LAIBAH, **options)
+        game.grace = 10 ** 6
+        game.thief.has_key = True
+        door = sorted(game.vault.locked_doors)[0]
+        return game, door
+
+    def test_the_key_alone_does_not_open_the_lock(self):
+        game, door = self.at_the_lock()
+        game.thief.x, game.thief.y = door[0], door[1] - 1
+        _state, _reward, _done, info = game.step(ACTION_DOWN)
+        self.assertIn(EVENT_LOCK_PUZZLE, info["events"])
+        self.assertIn(door, game.vault.locked_doors)
+        self.assertTrue(game.thief.has_key)
+        self.assertEqual(game.puzzle_door, door)
+
+    def test_wrong_code_raises_the_alert_and_right_code_opens(self):
+        game, door = self.at_the_lock()
+        game.thief.x, game.thief.y = door[0], door[1] - 1
+        game.step(ACTION_DOWN)
+        wrong = "0000" if game.lock_answer() != "0000" else "1111"
+        self.assertFalse(game.solve_lock(wrong))
+        self.assertEqual(game.alert_level, 1)
+        self.assertIn(door, game.vault.locked_doors)
+        self.assertTrue(game.solve_lock(game.lock_answer()))
+        self.assertNotIn(door, game.vault.locked_doors)
+        self.assertFalse(game.thief.has_key)                    # the key is used up, as in the original
+        self.assertIn(EVENT_DOOR_UNLOCKED, game.events)
+
+    def test_no_key_no_puzzle(self):
+        game, door = self.at_the_lock()
+        game.thief.has_key = False
+        game.thief.x, game.thief.y = door[0], door[1] - 1
+        _state, _reward, _done, info = game.step(ACTION_DOWN)
+        self.assertNotIn(EVENT_LOCK_PUZZLE, info["events"])
+        self.assertFalse(game.solve_lock(game.lock_answer()))
+
+    def test_each_kind_of_puzzle(self):
+        answers = {"copy": "3190", "reverse": "0913", "sort": "0139", "plus1": "4201"}
+        self.assertEqual(sorted(answers), sorted(LOCK_PUZZLES))
+        for level in LEVELS:
+            game = HeistGame(level, LAIBAH)
+            game.code = "3190"
+            self.assertEqual(game.lock_answer(), answers[level.lock_puzzle], level.name)
+            self.assertTrue(game.lock_question())
+        self.assertEqual(LEVELS_BY_NUMBER[1].lock_puzzle, "copy")       # the first job is the plain one
+
+    def test_codes_differ_between_tries_but_can_be_fixed(self):
+        first = HeistGame(LEVELS[0], LAIBAH, code_seed=5).code
+        self.assertEqual(first, HeistGame(LEVELS[0], LAIBAH, code_seed=5).code)
+        self.assertEqual(len(first), 4)
+        self.assertTrue(first.isdigit())
+
+    def test_ai_players_open_the_lock_with_the_key_alone(self):
+        game, door = self.at_the_lock(auto_locks=True)
+        game.thief.x, game.thief.y = door[0], door[1] - 1
+        game.step(ACTION_DOWN)
+        self.assertNotIn(door, game.vault.locked_doors)
+
+    def test_uv_torch_and_decoy(self):
+        game = HeistGame(LEVELS[3], LAIBAH, ["uv", "decoy"])
+        self.assertFalse(game.code_revealed)
+        game.use_gadget("uv")
+        self.assertTrue(game.code_revealed)
+        guard = game.security.guards[0]
+        game.thief.x, game.thief.y = guard.x - 5, guard.y
+        game.use_gadget("decoy")
+        self.assertEqual((guard.mode, guard.target), (MODE_CHASE, game.thief.position))
+        self.assertIsNotNone(game.decoy)
+        game.thief.x, game.thief.y = game.vault.start
+        for _tick in range(60):
+            game.grace = 99
+            game.step(ACTION_WAIT)
+        self.assertIsNone(game.decoy)
+
+
+class LockdownTests(unittest.TestCase):
+    """Security shuts the opened door for a while, it reopens, and then it needs a rest."""
+
+    def alarm_with_a_chase(self, game):
+        game.grace = 99
+        game.alert_level = ALERT_ALARM
+        game.alert_timer = 40
+        game.last_known_pos = game.thief.position
+        guard = game.security.guards[0]
+        guard.mode = MODE_CHASE
+        guard.target = guard.position                           # chasing, but staying put
+
+    def opened(self, number):
+        game = HeistGame(LEVELS_BY_NUMBER[number], LAIBAH)
+        door = sorted(game.vault.locked_doors)[0]
+        game.thief.has_key = True
+        self.assertTrue(game.solve_lock(game.lock_answer(), door))
+        return game, door
+
+    def test_lock_then_reopen_then_cooldown_then_lock_again(self):
+        game, door = self.opened(3)
+        self.alarm_with_a_chase(game)
+        _state, _reward, _done, info = game.step(ACTION_WAIT)
+        self.assertIn(EVENT_DOOR_RELOCKED, info["events"])
+        self.assertIn(door, game.vault.locked_doors)
+        self.assertEqual(game.relock_ticks(door), DOOR_LOCK_TICKS)
+        shut = 0
+        while door in game.vault.locked_doors:
+            self.alarm_with_a_chase(game)
+            game.step(ACTION_WAIT)
+            shut += 1
+        self.assertEqual(shut, DOOR_LOCK_TICKS)                 # it opened again by itself
+        self.assertIn(door, game.door_cooldowns)
+        for _tick in range(DOOR_COOLDOWN_TICKS - 1):            # resting: it cannot be shut
+            self.alarm_with_a_chase(game)
+            game.step(ACTION_WAIT)
+            self.assertNotIn(door, game.vault.locked_doors)
+        for _tick in range(3):
+            self.alarm_with_a_chase(game)
+            game.step(ACTION_WAIT)
+        self.assertIn(door, game.vault.locked_doors)            # and after the rest it is shut again
+
+    def test_no_lockdown_without_a_chase_or_on_a_job_without_it(self):
+        game, door = self.opened(3)
+        game.grace = 99
+        for _tick in range(10):                                 # calm: nothing happens
+            game.step(ACTION_WAIT)
+        self.assertNotIn(door, game.vault.locked_doors)
+        game, door = self.opened(1)                             # job 1 has no lockdown
+        for _tick in range(10):
+            self.alarm_with_a_chase(game)
+            game.step(ACTION_WAIT)
+        self.assertNotIn(door, game.vault.locked_doors)
+
+    def test_which_jobs_have_lockdown(self):
+        self.assertEqual([level.number for level in LEVELS if level.lockdown], [3, 4, 5, 7])
+        self.assertEqual([level.number for level in LEVELS if level.learning_security], [6, 8])
 
 
 class KeypadTests(unittest.TestCase):
@@ -654,8 +793,16 @@ class ScreenTests(unittest.TestCase):
         game.thief.has_key = True
         game.thief.x, game.thief.y = 11, 6                      # in the hallway, above the red lock
         self.app.handle_event(self.pygame.event.Event(self.pygame.MOUSEBUTTONDOWN, button=1, pos=centre((11, 10))))
+        self.frames(20)
+        self.assertEqual((screen.phase, screen.pin_mode), ("pin", "code"))     # the lock asks for its code
+        buttons = dict(screen._keypad_buttons())
+        for digit in game.lock_answer():                        # click it in on the keypad
+            self.app.handle_event(self.pygame.event.Event(self.pygame.MOUSEBUTTONDOWN, button=1,
+                                                          pos=buttons[digit].center))
+        self.app.handle_event(self.pygame.event.Event(self.pygame.MOUSEBUTTONDOWN, button=1, pos=buttons["OK"].center))
+        self.assertEqual(screen.phase, "play")
         self.frames(40)
-        self.assertEqual(game.thief.position, (11, 10))
+        self.assertEqual(game.thief.position, (11, 10))         # and the walk carries on
 
     def test_text_cache_stays_bounded(self):
         from gui.product import kit

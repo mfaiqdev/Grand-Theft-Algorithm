@@ -214,6 +214,12 @@ class Board:
         elif kind == "id":
             self.ring(effect["at"], kit.GREEN, 420, 0.8)
             self.say("ACCESS GRANTED", effect["at"], kit.GREEN, 22)
+        elif kind == "uv":
+            self.ring(effect["at"], kit.PURPLE, 420, 0.8)
+            self.say("UV ON", effect["at"], kit.PURPLE, 22)
+        elif kind == "decoy":
+            self.ring(effect["at"], kit.BLUE, 300, 0.6)
+            self.say("OVER HERE!", effect["at"], kit.BLUE)
         elif kind == "pin_open":
             self.burst(effect["at"], kit.YELLOW, 16)
             self.say("CRACKED!", effect["at"], kit.GREEN)
@@ -231,12 +237,15 @@ class Board:
                 self.burst(effect["tile"], kit.YELLOW, 8)
 
     # -- drawing --------------------------------------------------------------------------
-    def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None, power_cut=0.0):
+    def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None, power_cut=0.0,
+             overlay=None):
         """power_cut: 0 = lights on ... 1 = a power cut in full darkness."""
         darkness = 1.0 if self.level.dark else power_cut
         surface.blit(self.floor, (BOARD_X, BOARD_Y))
         self._draw_locks(surface, game, time)
         self._draw_beams(surface, game, time)
+        if overlay is not None:
+            overlay(surface)                        # the risk heat map, under the people
         if route and darkness < 0.02:
             self._draw_route(surface, route, time)
         if cursor is not None:
@@ -259,14 +268,25 @@ class Board:
         self._draw_effects(surface)
 
     def _draw_locks(self, surface, game, time):
+        """Red = needs the key.  Orange with a countdown = shut by security, opens by itself."""
         for (x, y) in game.vault.locked_doors:
             rect = pygame.Rect(BOARD_X + x * TILE + 2, BOARD_Y + y * TILE + 2, TILE - 4, TILE - 4)
+            ticks = game.relocked_doors.get((x, y), 0)
             pygame.draw.rect(surface, kit.INK, rect.move(0, 3), border_radius=8)
-            pygame.draw.rect(surface, kit.RED, rect, border_radius=8)
+            pygame.draw.rect(surface, kit.ORANGE if ticks else kit.RED, rect, border_radius=8)
             pygame.draw.rect(surface, kit.INK, rect, 2, border_radius=8)
-            surface.blit(kit.picture("props/padlock", 22), kit.picture("props/padlock", 22).get_rect(center=rect.center))
-            if self.level.pin and tuple(self.level.pin["door"]) == (x, y):
-                kit.text(surface, "PIN", 11, kit.CREAM, (rect.centerx, rect.y - 6), outline=kit.INK)
+            if ticks:
+                kit.text(surface, f"{ticks / 8.0:.1f}", 15, kit.INK, rect.center, family="comic")
+                kit.text(surface, "LOCKDOWN", 11, kit.ORANGE, (rect.centerx, rect.y - 6), outline=kit.INK)
+            else:
+                lock = kit.picture("props/padlock", 22)
+                surface.blit(lock, lock.get_rect(center=rect.center))
+                if self.level.pin and tuple(self.level.pin["door"]) == (x, y):
+                    kit.text(surface, "PIN", 11, kit.CREAM, (rect.centerx, rect.y - 6), outline=kit.INK)
+        for (x, y), ticks in game.door_cooldowns.items():      # just reopened: cannot be shut yet
+            cx, cy = centre((x, y))
+            share = ticks / 40.0
+            pygame.draw.arc(surface, kit.GREEN, (cx - 15, cy - 15, 30, 30), 0, math.tau * share, 4)
 
     def _draw_beams(self, surface, game, time):
         """What every camera and guard sees: a bright fill with a brighter rim."""
@@ -330,6 +350,8 @@ class Board:
         if rival is not None and not rival.is_over():
             feet = self._place("rival", rival.thief.position, alpha)
             people.append((rival.thief.y, self._rival_drawer(key, feet, frame)))
+        if game.decoy is not None:
+            people.append((game.decoy[0][1], self._decoy_drawer(key, game.decoy, time)))
         feet = self._place("thief", game.thief.position, alpha)
         people.append((game.thief.y, self._thief_drawer(game, key, feet, frame, time)))
         return people
@@ -353,6 +375,21 @@ class Board:
         tip = (feet[0], feet[1] - THIEF_HEIGHT - 8 + int(math.sin(time * 5) * 2))
         pygame.draw.polygon(surface, kit.INK, [(tip[0] - 8, tip[1] - 9), (tip[0] + 8, tip[1] - 9), (tip[0], tip[1] + 3)])
         pygame.draw.polygon(surface, kit.WHITE, [(tip[0] - 5, tip[1] - 7), (tip[0] + 5, tip[1] - 7), (tip[0], tip[1])])
+
+    def _decoy_drawer(self, key, decoy, time):
+        """The hologram: a flickering blue copy of the thief."""
+        def build():
+            ghost = kit.picture(f"crew/{key}_walk1", THIEF_HEIGHT).copy()
+            ghost.fill((110, 220, 255, 190), special_flags=pygame.BLEND_RGBA_MULT)
+            return ghost
+        image = kit.remember(("decoy", key), build)
+        cx, cy = centre(decoy[0])
+
+        def draw(surface):
+            if int(time * 18) % 5:
+                surface.blit(image, image.get_rect(midbottom=(cx, cy + TILE // 2 - 3)))
+            pygame.draw.ellipse(surface, kit.BLUE, (cx - 18, cy + 8, 36, 12), 3)
+        return draw
 
     def _rival_drawer(self, key, feet, frame):
         def build():

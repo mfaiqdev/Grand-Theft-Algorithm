@@ -87,6 +87,10 @@ GADGETS = [
            "Employee of the month. Somehow.", ticks=0),
     Gadget("emp", "EMP", "Freezes guards and cameras for 5 seconds",
            "Bijli gayi. Is baar meri marzi se.", ticks=40),
+    Gadget("uv", "UV Torch", "Shows the answer to every lock on this job",
+           "For once, the answer is on the wall."),
+    Gadget("decoy", "Decoy", "A hologram of you. Guards nearby go and arrest it",
+           "Finally, someone to do my shift.", ticks=48, amount=14),
 ]
 GADGETS_BY_KEY = {gadget.key: gadget for gadget in GADGETS}
 STARTING_GADGETS = []                       # job 1 is played with the signature move only

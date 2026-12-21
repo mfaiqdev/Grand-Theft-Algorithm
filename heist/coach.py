@@ -36,6 +36,7 @@ def coach_available():
 class Coach:
     def __init__(self, game):
         self.game = game
+        game.auto_locks = True              # an agent cannot type a code: the key alone opens the lock
         self.controller = LearnedThiefController()
         self.last_state_key = None
         self.last_action = 0

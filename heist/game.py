@@ -10,7 +10,16 @@ the reward numbers are all the original code.  It adds:
                       are dazed
     signature moves   a stun on a cooldown, different for each thief
     gadgets           smoke, mouse, jammer, drink, keycard, EMP (one use each)
-    keypad locks      some red locks also open with a PIN
+    lock puzzles      the red lock takes the key AND a quick code puzzle: the
+                      key's tag carries a four-digit code and each job's lock
+                      wants it typed a certain way (as written, backwards,
+                      sorted, every digit plus one)
+    keypad locks      some red locks also open without the key, by a PIN riddle
+    lockdown          on some jobs security shuts the door the thief opened
+                      while a guard is chasing during an alarm.  This is the
+                      original SECURITY_LOCK_DOOR action: the door opens again
+                      by itself after DOOR_LOCK_TICKS and cannot be shut again
+                      for DOOR_COOLDOWN_TICKS
     power cuts        on some jobs the lights fail for a few seconds at fixed
                       times.  Only the picture changes: the rules, the guards
                       and the cameras carry on exactly as before
@@ -28,10 +37,12 @@ WHAT A CAPTURE KEEPS AND WHAT IT RESETS
             DAZE_TICKS and the thief cannot be caught for GRACE_TICKS
 """
 
+import random
+
 from environment.game import (
     Game, STATUS_CAUGHT, STATUS_PLAYING, ALERT_CALM, ALERT_SUSPICIOUS, ALERT_ALARM,
     ALARM_HOLD_TICKS, SUSPICIOUS_HOLD_TICKS, REWARD_CAUGHT, EVENT_CAUGHT,
-    EVENT_DOOR_UNLOCKED,
+    EVENT_DOOR_UNLOCKED, SECURITY_LOCK_DOOR, WAIT_ENERGY_COST,
 )
 from environment.player import Thief
 from environment.security import (
@@ -53,6 +64,17 @@ EVENT_PIN_WRONG = "pin_wrong"
 EVENT_POWER_OUT = "power_out"
 EVENT_POWER_BACK = "power_back"
 POWER_WARNING_TICKS = 12    # the lights flicker this long before a power cut
+EVENT_LOCK_PUZZLE = "lock_puzzle"   # the thief reached the red lock with the key: ask the code
+CODE_DIGITS = 4
+
+LOCK_PUZZLES = {            # name -> (what the lock asks for, how the answer is made from the code)
+    "copy": ("Type the code from the key's tag.", lambda code: code),
+    "reverse": ("This lock reads right to left. Type the code backwards.", lambda code: code[::-1]),
+    "sort": ("This lock wants it sorted. Type the digits in ascending order.",
+             lambda code: "".join(sorted(code))),
+    "plus1": ("Off-by-one lock. Add 1 to every digit (9 becomes 0).",
+              lambda code: "".join(str((int(digit) + 1) % 10) for digit in code)),
+}
 
 
 class HeistThief(Thief):
@@ -164,10 +186,14 @@ class HeistSecurity(SecuritySystem):
 class HeistGame(Game):
     """One campaign job for one thief with one packed kit."""
 
-    def __init__(self, level, thief, kit=(), with_security=True):
+    def __init__(self, level, thief, kit=(), with_security=True, auto_locks=False, code_seed=None):
         self.level = level
         self.character = thief
         self.kit = list(kit)
+        # auto_locks=True opens the red lock as soon as the key touches it, like the
+        # original game.  The AI players use it: they cannot type on a keypad.
+        self.auto_locks = auto_locks
+        self._code_rng = random.Random(code_seed)
         super().__init__(with_security=with_security, seed=level.seed)
 
     # -- starting over ------------------------------------------------------
@@ -187,6 +213,10 @@ class HeistGame(Game):
         self.pin_fails = 0
         self.pin_opened = False
         self.times_seen = 0
+        self.code = "".join(str(self._code_rng.randint(0, 9)) for _digit in range(CODE_DIGITS))
+        self.puzzle_door = None             # the red lock that is waiting for its code
+        self.code_revealed = False          # the UV torch shows the answers
+        self.decoy = None                   # [tile, ticks left] while a hologram stands
         self.effects = []                   # things the screen should show (see pop_effects)
         return self.get_state()
 
@@ -236,6 +266,12 @@ class HeistGame(Game):
         locked_before = len(self.vault.locked_doors)
         seen_before = self.seen_now
         dark_before = self.lights_out()
+        if self.decoy is not None:
+            self.decoy[1] -= 1
+            if self.decoy[1] <= 0:
+                self.decoy = None
+        if security_action is None and self._lockdown_now():
+            security_action = SECURITY_LOCK_DOOR
         result = super().step(action, security_action)
         if self.lights_out() != dark_before:
             event = EVENT_POWER_BACK if dark_before else EVENT_POWER_OUT
@@ -247,6 +283,66 @@ class HeistGame(Game):
         if self.seen_now and not seen_before:
             self.times_seen += 1
         return result
+
+    def _lockdown_now(self):
+        """Scripted jobs: shut the opened door while a guard chases during an alarm."""
+        return (self.level.lockdown and self.alert_level == ALERT_ALARM and self.can_lock_a_door()
+                and any(guard.mode == MODE_CHASE for guard in self.security.guards))
+
+    # -- the red lock: key plus a code ----------------------------------------
+    def _try_unlock(self, door_x, door_y):
+        """With the key in hand the lock asks for its code first (unless auto_locks)."""
+        door = (door_x, door_y)
+        if self.auto_locks or not self.thief.has_key or door in self.relocked_doors:
+            return super()._try_unlock(door_x, door_y)
+        self.thief.spend_energy(WAIT_ENERGY_COST)
+        self.puzzle_door = door
+        self.events.append(EVENT_LOCK_PUZZLE)
+        return 0.0
+
+    def lock_in_reach(self):
+        """A red lock next to the thief that the key can open (not one shut by a lockdown)."""
+        if self.is_over():
+            return None
+        for door in sorted(self.vault.locked_doors):
+            if door not in self.relocked_doors and manhattan_distance(door, self.thief.position) == 1:
+                return door
+        return None
+
+    def lock_question(self):
+        return LOCK_PUZZLES[self.level.lock_puzzle][0]
+
+    def lock_answer(self):
+        return LOCK_PUZZLES[self.level.lock_puzzle][1](self.code)
+
+    def solve_lock(self, answer, door=None):
+        """Type the code at a red lock while holding the key.  Wrong codes raise the alert."""
+        door = door or self.puzzle_door or self.lock_in_reach()
+        if door is None or not self.thief.has_key or door not in self.vault.locked_doors:
+            return False
+        if str(answer) != self.lock_answer():
+            self._wrong_code(door)
+            return False
+        self.events = []
+        super()._try_unlock(*door)              # the original unlock: door opens, key is used up
+        self.security.refresh_views(self.vault)
+        self.puzzle_door = None
+        self.effects.append({"kind": "pin_open", "at": door})
+        return True
+
+    def _wrong_code(self, door):
+        self.pin_fails += 1
+        self.alert_level = min(ALERT_ALARM, self.alert_level + 1)
+        if self.alert_level == ALERT_ALARM:
+            self.alert_timer = ALARM_HOLD_TICKS
+            self.last_known_pos = self.thief.position
+        else:
+            self.alert_timer = SUSPICIOUS_HOLD_TICKS
+        self.effects.append({"kind": "pin_wrong", "at": door})
+
+    def relock_ticks(self, door):
+        """Ticks until a door shut by security opens again (0 = not shut by security)."""
+        return self.relocked_doors.get(tuple(door), 0)
 
     def _check_caught(self):
         """A capture costs a life.  Only the last life ends the job."""
@@ -344,6 +440,11 @@ class HeistGame(Game):
             self.security.jam = gadget.ticks
             for camera in self.security.cameras:
                 camera.visible_tiles = set()
+        elif key == "uv":
+            self.code_revealed = True
+        elif key == "decoy":
+            self.security.lure(position, gadget.amount)
+            self.decoy = [position, gadget.ticks]
         self.charges[key] -= 1
         self.gadgets_used += 1
         self.effects.append({"kind": key, "at": position, "ticks": gadget.ticks})
@@ -383,12 +484,5 @@ class HeistGame(Game):
             self.events = [EVENT_DOOR_UNLOCKED, EVENT_PIN_OPENED]
             self.effects.append({"kind": "pin_open", "at": door})
             return True
-        self.pin_fails += 1
-        self.alert_level = min(ALERT_ALARM, self.alert_level + 1)
-        if self.alert_level == ALERT_ALARM:
-            self.alert_timer = ALARM_HOLD_TICKS
-            self.last_known_pos = self.thief.position
-        else:
-            self.alert_timer = SUSPICIOUS_HOLD_TICKS
-        self.effects.append({"kind": "pin_wrong", "at": door})
+        self._wrong_code(door)
         return False

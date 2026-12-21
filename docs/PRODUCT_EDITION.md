@@ -91,9 +91,24 @@ layouts, menu mock-ups).
 | energy (topped up to 25 if lower) | the thief cannot be caught for 10 ticks |
 
   The third capture ends the job. Retry restarts the job from the beginning.
-* **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP.
+* **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP, UV Torch, Decoy.
   A new gadget packs itself if a pocket is free; otherwise the kit is exactly
   what was packed on the Toolkit screen.
+* **Lock puzzles.** The red lock takes the key and a quick code. The key's tag
+  carries a random four-digit code and each job's lock wants it typed its own
+  way: as written (jobs 1, 2), backwards (3, 4), sorted (5, 6), every digit
+  plus one (7, 8). A wrong code raises the alert. The dialog has a clickable
+  keypad. The AI coach and the rival open the lock with the key alone
+  (`auto_locks`), because an agent cannot type.
+* **Lockdown** (jobs 3, 4, 5, 7 and the Daily Heist; on jobs 6 and 8 the
+  Security AI decides for itself). While a guard is chasing during an alarm,
+  security shuts the door the thief opened. This is the original
+  `SECURITY_LOCK_DOOR` action with the original timers: the door shows a
+  countdown, opens again by itself after 20 ticks (2.5 s) and cannot be shut
+  again for 40 ticks (5 s), shown as a green ring on the door.
+* **Two more gadgets**: UV Torch (shows the answer to every lock; unlocked by
+  job 7) and Decoy (a hologram that nearby guards go to; unlocked by job 8).
+* **Risk map** (`H`): the Random Forest's tile risk drawn on the floor.
 * **Power cuts** (jobs 2, 4, 5, 6, 8 and the Daily Heist). The first cut
   comes 5 to 8 seconds into the job, sooner than a perfect run can finish;
   the lights stay off for 5 to 7 seconds after a short flicker, and go again
@@ -153,6 +168,7 @@ Measured by `tests/test_the_campaign.py` (deterministic, 24 runs):
 | | Plain original `Game`, 1 life | Campaign rules, 3 lives, no coach rule | With the coach |
 |---|---|---|---|
 | Jobs won (Faiq) | 2 of 8 | 2 of 8 | 8 of 8 |
+| (measured before lock puzzles and lockdown were added) | | | re-measured after: 8 of 8 |
 | All three thieves | | | 24 of 24 |
 
 Without the signature-move rule the agent is caught on six of the eight maps
@@ -167,10 +183,10 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 500 tests: the 439 that existed and
-61 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 510 tests: the 439 that existed and
+71 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
-keypad, power cuts, save file, ratings, the coach on every job with every
+keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
 screen (28,000 frames) raised no error.
 

@@ -108,7 +108,15 @@ layouts, menu mock-ups).
   again for 40 ticks (5 s), shown as a green ring on the door.
 * **Two more gadgets**: UV Torch (shows the answer to every lock; unlocked by
   job 7) and Decoy (a hologram that nearby guards go to; unlocked by job 8).
-* **Risk map** (`H`): the Random Forest's tile risk drawn on the floor.
+* **GlassBrain in a job** (`G`): `algorithms/glassbrain.py` runs the real A*
+  generator to the current objective and the board shows the tiles it
+  expanded (revealed in expansion order), its frontier and the path. The tech
+  notes (`T`) add the path cost, the number expanded and the next MinHeap
+  entries with g, h and f.
+* **Risk map and risk-aware A\*** (`H`): the Random Forest's tile risk drawn on
+  the floor. While it is on, A* plans with cost 1 + 20 x risk per tile, for
+  GlassBrain and for click-to-walk. It is the rule `ai/risk_aware.py` uses for
+  "A* Risk" in the Algorithm Race, with the same weight.
 * **Power cuts** (jobs 2, 4, 5, 6, 8 and the Daily Heist). The first cut
   comes 5 to 8 seconds into the job, sooner than a perfect run can finish;
   the lights stay off for 5 to 7 seconds after a short flicker, and go again
@@ -183,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 510 tests: the 439 that existed and
-71 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 512 tests: the 439 that existed and
+73 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign

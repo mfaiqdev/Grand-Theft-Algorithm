@@ -337,7 +337,7 @@ HOW_ROWS = [
     ("Q  /  1 - 4", "Q is your signature stun (needs a guard in reach, then cools down). 1-4 use your packed gadgets."),
     ("LOCKS", "The key's tag has a code; the red lock asks for it its own way. No key? Some locks take a PIN riddle (E)."),
     ("LOCKDOWN", "In an alarm, security can shut the door you opened. It reopens by itself and then needs a rest."),
-    ("G  H  T", "G draws the route, H colours the floor by learned risk, T opens the tech notes."),
+    ("G  H  T", "G: GlassBrain, watch A* search and see its route. H: learned risk map, and A* avoids it. T: tech notes."),
     ("POWER CUT", "Bijli gayi! For a few seconds you see only guards, cameras and their beams. It comes back."),
     ("STUCK?", "Pause (P) and pick 'Need a hand?'. The trained Thief AI plays the job. Space takes over."),
     ("STARS", "Escape. Escape without losing a life. Do it in at most 1.6 times the shortest route."),

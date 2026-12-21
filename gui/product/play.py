@@ -11,7 +11,12 @@ the game eight times a second and draws the HUD.  Where an algorithm from the
 project is at work, it is the real one:
 
     click to walk     A* (algorithms/astar.py) plans the route to the clicked tile
-    G  route          A* to the current objective, redrawn every tick
+    G  GlassBrain     algorithms/glassbrain.py runs the real A* generator to the
+                      current objective: the tiles it expanded, its frontier
+                      and the path are drawn on the floor, tile by tile
+    H  risk map       the Random Forest's tile risk (ml/).  While it is on, A*
+                      plans with cost 1 + RISK_WEIGHT x risk, the same rule as
+                      "A* Risk" in the Algorithm Race, for G and for clicks
     T  tech notes     Trap Detector verdict, the Security AI's last action,
                       the coach's Q-values
     debrief           par and the BFS / A* / Greedy table come from heist/rating.py
@@ -19,8 +24,11 @@ project is at work, it is the real one:
 
 import pygame
 
+from ai.risk_aware import RISK_WEIGHT
 from ai.security_controller import load_security_controller
 from algorithms import astar
+from algorithms.glassbrain import GlassBrain
+from algorithms.grid_graph import GridGraph
 from algorithms.trap_detector import GameTrapDetector
 from environment import game as rules
 from environment.game import ALERT_NAMES, SECURITY_ACTION_NAMES
@@ -67,6 +75,7 @@ EVENT_WORDS = {
     EVENT_POWER_OUT: ("BIJLI GAYI!", kit.YELLOW), EVENT_POWER_BACK: ("BIJLI AA GAYI!", kit.MINT),
 }
 DARK_FADE = 3.0             # how fast the lights go out and come back (per second)
+BRAIN_SPEED = 70.0          # explored tiles revealed per second when GlassBrain opens
 GADGET_SOUNDS = {"smoke": "smoke", "mouse": "squeak", "jammer": "jam", "drink": "gulp",
                  "id": "beep_ok", "emp": "zap", "uv": "beep_ok", "decoy": "jam"}
 ALERT_WORDS = ["ALL QUIET", "SUSPICIOUS", "ALARM!"]
@@ -120,6 +129,9 @@ class PlayScreen:
         self.pin_length = 4
         self.risk = None            # the learned-risk heat map (H), made when first asked for
         self.show_risk = False
+        self.brain = None           # the last GlassBrain view (BrainView) of A* to the objective
+        self.brain_goal = None
+        self.brain_shown = 0.0      # how many explored tiles have been revealed so far
         self.safe_moves = ""
         self.menu = []              # buttons of the pause menu or the debrief
         self.selected = 0
@@ -160,11 +172,29 @@ class PlayScreen:
         return objective_target(self.game) in [tile for tile, kind in self.game.vault.items.items()
                                                if kind in ("gold", "gem")]
 
+    def _risk_cost(self):
+        """With the risk map on: the extra cost A* pays per tile (None when it is off)."""
+        if not self.show_risk or self.risk is None or not self.risk.risks:
+            return None
+        risks = self.risk.risks
+        return lambda tile: RISK_WEIGHT * risks.get(tile, 0.0)
+
+    def _path_to(self, tile):
+        return astar.find_path(self.game.vault, self.game.thief.position, tile,
+                               through_locked_doors=True, extra_cost=self._risk_cost())
+
     def _plan_route(self):
+        """Run GlassBrain (the real A*, one expansion at a time) to the objective."""
         target = objective_target(self.game)
         if target is None:
+            self.brain = None
             return None
-        return astar.find_path(self.game.vault, self.game.thief.position, target, through_locked_doors=True)
+        graph = GridGraph(self.game.vault, through_locked_doors=True, extra_cost=self._risk_cost())
+        self.brain = GlassBrain(astar, graph, self.game.thief.position, target).run_to_end()
+        if target != self.brain_goal:               # a new objective: show the search from the start
+            self.brain_goal = target
+            self.brain_shown = 0.0
+        return self.brain.path
 
     # ------------------------------------------------------------------ input --
     def handle_event(self, event):
@@ -207,6 +237,9 @@ class PlayScreen:
             audio.play("ui_toggle")
         elif key == pygame.K_g:
             self.show_route = not self.show_route
+            self.brain_shown = 0.0
+            if self.show_route:
+                self.route = self._plan_route()
             audio.play("ui_toggle")
         elif key == pygame.K_h:
             self.show_risk = not self.show_risk
@@ -246,7 +279,7 @@ class PlayScreen:
         if tile in (self.game.pin_door_in_reach(), self.game.lock_in_reach() if self.game.thief.has_key else None):
             self._open_keypad()
             return
-        path = astar.find_path(self.game.vault, self.game.thief.position, tile, through_locked_doors=True)
+        path = self._path_to(tile)
         if path and len(path) > 1:
             self.path = list(path[1:])
             self.held = []
@@ -424,6 +457,7 @@ class PlayScreen:
         self.time += dt
         self.phase_time += dt
         self.board.update(dt)
+        self.brain_shown += BRAIN_SPEED * dt
         self.pin_shake = max(0.0, self.pin_shake - dt)
         if self.speech_time > 0:
             self.speech_time -= dt
@@ -593,8 +627,14 @@ class PlayScreen:
         game = self.game
         alpha = self.clock / TICK if self.phase == "play" else 1.0
         cursor = self.cursor if self.phase == "play" and not self.coach else None
-        self.board.draw(surface, game, alpha, self.time, self.route if self.show_route else None,
-                        self.rival, cursor, self.dark_amount, self._draw_risk if self.show_risk else None)
+        brain = None
+        if self.show_route and self.brain is not None:
+            shown = int(self.brain_shown)
+            brain = (self.brain.closed[:shown],
+                     [entry.tile for entry in self.brain.frontier if not entry.stale] if shown >= len(self.brain.closed) else [])
+        route = self.route if self.show_route and (brain is None or int(self.brain_shown) >= len(self.brain.closed)) else None
+        self.board.draw(surface, game, alpha, self.time, route,
+                        self.rival, cursor, self.dark_amount, self._draw_risk if self.show_risk else None, brain)
         self._draw_chips(surface)
         self._draw_top(surface)
         self._draw_left(surface)
@@ -684,9 +724,13 @@ class PlayScreen:
             kit.text(surface, "RIVAL AI", 12, kit.BLUE, (x, 480), family="comic")
             state = "OUT!" if self.rival_steps else ("BUSTED" if self.rival.is_over() else "ROBBING")
             kit.text(surface, state, 14, kit.CREAM, (x, 498), family="comic")
-        if self.show_route and self.route:
-            kit.text(surface, "ROUTE", 12, kit.MINT, (x, 560), family="comic")
-            kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.MINT, (x, 578), family="comic")
+        if self.show_route and self.brain is not None:
+            risky = self._risk_cost() is not None
+            kit.text(surface, "GLASSBRAIN", 11, kit.MINT, (x, 536), family="comic")
+            kit.text(surface, "A* + RISK" if risky else "A*", 13, kit.ORANGE if risky else kit.MINT, (x, 554), family="comic")
+            kit.text(surface, f"{self.brain.nodes_expanded} EXPLORED", 11, kit.CREAM, (x, 572), family="comic")
+            if self.route:
+                kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.MINT, (x, 590), family="comic")
 
     def _slot_rects(self):
         x = BOARD_X + BOARD_W + 12
@@ -727,7 +771,7 @@ class PlayScreen:
         rect = pygame.Rect(BOARD_X, y - 15, max(300, width), 30)
         kit.panel(surface, rect, kit.CREAM if self.speech_time > 0 else kit.PAPER, radius=10, drop=3, width=3)
         kit.text(surface, words, size, kit.INK, rect.center, family="bubble")
-        hint = "G route   H risk map   T tech notes   P pause"
+        hint = "G GlassBrain   H risk map   T tech notes   P pause"
         if not self.trap_ok:
             kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
                      (BOARD_X + BOARD_W, y), "midright")
@@ -736,8 +780,13 @@ class PlayScreen:
 
     def _draw_tech(self, surface):
         lines = [("TECH NOTES  (T hides)", kit.YELLOW)]
-        if self.route:
-            lines.append((f"A* to objective: {len(self.route) - 1} moves", kit.MINT))
+        if self.route and self.brain is not None:
+            name = "A* + learned risk" if self._risk_cost() is not None else "A*"
+            lines.append((f"GlassBrain, {name}: {len(self.route) - 1} moves, cost {self.brain.path_cost:.1f}, "
+                          f"{self.brain.nodes_expanded} expanded, frontier {self.brain.frontier_size}", kit.MINT))
+            for entry in [e for e in self.brain.frontier if not e.stale][:2]:
+                lines.append((f"   next in the MinHeap: {entry.tile}  g={entry.g:.1f}  h={entry.h:.0f}  f={entry.f:.1f}",
+                              kit.CREAM))
         lines.append(("Trap Detector (DFS): " + ("can still finish" if self.trap_ok else "TRAPPED"),
                       kit.MINT if self.trap_ok else kit.RED))
         if self.safe_moves:

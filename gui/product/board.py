@@ -238,7 +238,7 @@ class Board:
 
     # -- drawing --------------------------------------------------------------------------
     def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None, power_cut=0.0,
-             overlay=None):
+             overlay=None, brain=None):
         """power_cut: 0 = lights on ... 1 = a power cut in full darkness."""
         darkness = 1.0 if self.level.dark else power_cut
         surface.blit(self.floor, (BOARD_X, BOARD_Y))
@@ -246,8 +246,11 @@ class Board:
         self._draw_beams(surface, game, time)
         if overlay is not None:
             overlay(surface)                        # the risk heat map, under the people
-        if route and darkness < 0.02:
-            self._draw_route(surface, route, time)
+        if darkness < 0.02:
+            if brain:
+                self._draw_brain(surface, *brain)
+            if route:
+                self._draw_route(surface, route, time)
         if cursor is not None:
             rect = pygame.Rect(BOARD_X + cursor[0] * TILE, BOARD_Y + cursor[1] * TILE, TILE, TILE)
             pygame.draw.rect(surface, kit.WHITE, rect.inflate(-4, -4), 2, border_radius=8)
@@ -263,7 +266,9 @@ class Board:
             self._marker(surface, self._place("thief", game.thief.position, alpha), time)
         if darkness >= 0.02:
             self._draw_darkness(surface, game, alpha, darkness, spotlight=self.level.dark)
-            if route:                               # A* does not need the lights on
+            if brain:                               # A* does not need the lights on
+                self._draw_brain(surface, *brain)
+            if route:
                 self._draw_route(surface, route, time)
         self._draw_effects(surface)
 
@@ -313,6 +318,18 @@ class Board:
                 if (x + 1, y) not in tiles:
                     pygame.draw.line(veil, rim, (right - 1, top), (right - 1, bottom), 3)
         surface.blit(veil, (BOARD_X, BOARD_Y))
+
+    def _draw_brain(self, surface, closed, frontier):
+        """GlassBrain: every tile A* expanded (filled dot) and its frontier (ring)."""
+        for index, tile in enumerate(closed):
+            cx, cy = centre(tile)
+            newest = index >= len(closed) - 3
+            pygame.draw.circle(surface, kit.INK, (cx, cy), 7)
+            pygame.draw.circle(surface, kit.WHITE if newest else (90, 200, 235), (cx, cy), 5)
+        for tile in frontier:
+            cx, cy = centre(tile)
+            pygame.draw.circle(surface, kit.INK, (cx, cy), 9, 4)
+            pygame.draw.circle(surface, kit.YELLOW, (cx, cy), 8, 2)
 
     def _draw_route(self, surface, route, time):
         points = [centre(tile) for tile in route]

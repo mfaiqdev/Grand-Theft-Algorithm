@@ -804,6 +804,51 @@ class ScreenTests(unittest.TestCase):
         self.frames(40)
         self.assertEqual(game.thief.position, (11, 10))         # and the walk carries on
 
+    def test_glassbrain_in_a_job_is_the_real_astar(self):
+        from algorithms import astar as astar_module
+        self.app.play_job(1)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        screen.game.grace = 10 ** 6
+        self.key(self.pygame.K_g)
+        self.frames(6)
+        view = screen.brain
+        self.assertEqual(view.algorithm, "A*")
+        self.assertTrue(view.finished)
+        self.assertGreater(view.nodes_expanded, 5)
+        self.assertEqual(view.path[0], screen.game.thief.position)
+        self.assertEqual(view.path[-1], LEVELS[0].key)             # the first objective is the key
+        plain = astar_module.find_path(screen.game.vault, screen.game.thief.position, LEVELS[0].key,
+                                       through_locked_doors=True)
+        self.assertEqual(len(view.path), len(plain))
+        self.assertLess(int(screen.brain_shown), len(view.closed))  # it is revealed tile by tile...
+        self.frames(120)
+        self.assertGreaterEqual(int(screen.brain_shown), len(view.closed))     # ...until all are shown
+        self.key(self.pygame.K_t)
+        self.frames(4)
+
+    def test_risk_map_changes_what_astar_plans(self):
+        """With H on, A* pays 1 + RISK_WEIGHT x risk per tile: the same rule as "A* Risk" in the Lab."""
+        from ai.risk_aware import RISK_WEIGHT
+        self.app.play_job(4)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        screen.game.grace = 10 ** 6
+        self.assertIsNone(screen._risk_cost())
+        self.key(self.pygame.K_h)
+        self.key(self.pygame.K_g)
+        target = screen.brain_goal
+        plain = screen.brain.path_cost
+        screen.risk.risks = {tile: 1.0 for tile in screen.brain.path[1:-1]}   # the model fears the direct route
+        cost = screen._risk_cost()
+        self.assertEqual(cost(screen.brain.path[1]), RISK_WEIGHT)
+        self.assertEqual(cost((1, 1)), 0.0)
+        screen._plan_route()
+        self.assertEqual(screen.brain_goal, target)
+        self.assertGreater(screen.brain.path_cost, plain)           # the safe way costs more than the short one
+        self.assertLess(screen.brain.path_cost, plain + RISK_WEIGHT * (len(screen.brain.path) - 2))
+        self.frames(4)
+
     def test_text_cache_stays_bounded(self):
         from gui.product import kit
         for number in range(kit.TEXT_LIMIT + 200):

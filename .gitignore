@@ -35,3 +35,4 @@ training_logs/
 
 # The player's own settings (volumes, story seen)
 user_settings.json
+save_game.json

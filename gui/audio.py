@@ -29,6 +29,7 @@ MUSIC_DIR = os.path.join(ASSET_DIR, "audio", "music")
 MUSIC_SETS = {
     "menu": ("menu",),
     "story": ("story",),
+    "comic": ("comic",),
     "heist": ("heist_base", "heist_tension", "heist_alarm"),
 }
 # How loud each heist layer is at alert level 0, 1 and 2

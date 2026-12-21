@@ -38,6 +38,8 @@ class App:
     def __init__(self, window, settings=None):
         self.window = window
         self.running = True
+        self.product = False            # True once start_product() switched the campaign on
+        self.progress = None            # the campaign save file (heist/progress.py)
         self.settings = settings or Settings()
         fx.Shake.enabled = bool(self.settings.get("screen_shake"))
         self.old_picture = None         # the previous screen, while the wipe runs
@@ -68,7 +70,71 @@ class App:
             entered()
 
     def show_main_menu(self):
-        self.show(MainMenuScreen(self))
+        """The original menu.  In the campaign build it is the "AI & DSA Lab"."""
+        screen = MainMenuScreen(self)
+        if self.product:
+            screen.buttons[-1].label = "Back to the Game"
+        self.show(screen)
+
+    # -- the campaign ("Cache Me If You Can") ----------------------------------
+    def start_product(self, progress=None):
+        """Switch the campaign on and open its home screen (main.py calls this)."""
+        from heist.progress import Progress
+        from gui.product.screens import HomeScreen
+        self.product = True
+        self.progress = progress or Progress()
+        self.screen = HomeScreen(self)
+        self._enter(self.screen)
+
+    def show_home(self):
+        from gui.product.screens import HomeScreen
+        self.show(HomeScreen(self))
+
+    def show_comic(self, then=None):
+        from gui.product.screens import ComicScreen
+        self.show(ComicScreen(self, then))
+
+    def show_crew(self, then=None):
+        from gui.product.screens import CrewScreen
+        self.show(CrewScreen(self, then))
+
+    def show_jobs(self):
+        from gui.product.screens import JobsScreen
+        self.show(JobsScreen(self))
+
+    def show_kit(self):
+        from gui.product.screens import KitScreen
+        self.show(KitScreen(self))
+
+    def show_how(self, previous):
+        from gui.product.screens import HowScreen
+        self.show(HowScreen(self, previous))
+
+    def show_trophies(self):
+        from gui.product.screens import TrophiesScreen
+        self.show(TrophiesScreen(self))
+
+    def show_credits(self):
+        from gui.product.screens import CreditsScreen
+        self.show(CreditsScreen(self))
+
+    def play_job(self, number, coached=False):
+        from gui.product.play import PlayScreen
+        from heist.levels import LEVELS_BY_NUMBER
+        self.show(PlayScreen(self, LEVELS_BY_NUMBER[number], coached))
+
+    def show_daily(self, coached=False):
+        from gui.product.play import PlayScreen
+        from heist.levels import daily_level
+        self.show(PlayScreen(self, daily_level(), coached))
+
+    def resume(self, screen):
+        """Go back to a screen that is still alive (a paused job) without restarting it."""
+        self.screen = screen
+        audio.set_music(getattr(screen, "music", "menu"))
+
+    def exit_game(self):
+        self.running = False
 
     def show_setup(self, mode, setup=None):
         self.show(SetupScreen(self, mode, setup))
@@ -89,7 +155,11 @@ class App:
         self.show(StoryScreen(self))
 
     def quit(self):
-        self.running = False
+        """'Quit' on the original menu.  In the campaign build that leads back home."""
+        if self.product and isinstance(self.screen, MainMenuScreen):
+            self.show_home()
+        else:
+            self.running = False
 
     # -- settings shared by every screen -----------------------------------------
     def toggle_mute(self):
@@ -99,7 +169,7 @@ class App:
     # -- the loop --------------------------------------------------------------
     def handle_event(self, event):
         if event.type == pygame.QUIT:
-            self.quit()
+            self.running = False
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
             pygame.display.toggle_fullscreen()
         elif (event.type == pygame.KEYDOWN and event.key == pygame.K_m

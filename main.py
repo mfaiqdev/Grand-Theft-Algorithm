@@ -6,11 +6,12 @@ Run this file to start the game:
     python main.py
 
 main.py only opens the window, switches the sound on and starts the App
-(gui/app.py).  The screens live in gui/screens/, and the game rules live in
-environment/.
+(gui/app.py).  The campaign screens live in gui/product/, the campaign rules in
+heist/, the original screens (now the "AI & DSA Lab") in gui/screens/, and the
+game rules in environment/.
 
-The comic-book introduction plays by itself the first time the game is
-started.  After that it can be watched again with "Story" on the title screen.
+The comic "The Career Plan" plays by itself the first time the game is
+started.  After that it can be watched again from the home screen.
 """
 
 import os
@@ -59,8 +60,9 @@ def main():
     app = App(screen)
     audio.start(app.settings)                   # no sound card? the game simply stays silent
     audio.preload()
+    app.start_product()                         # the campaign home screen
     if not app.settings.get("story_seen"):
-        app.show_story()                        # first launch: tell the story once
+        app.show_comic()                        # first launch: tell the story once
     app.run()
     audio.stop()
     pygame.quit()

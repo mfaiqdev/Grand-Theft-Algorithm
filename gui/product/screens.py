@@ -1,0 +1,421 @@
+"""
+screens.py - Everything around the jobs: home, the comic, crew, jobs, kit,
+how to play, trophies and credits.
+"""
+
+import math
+
+import pygame
+
+from gui.audio import audio
+from gui.product import kit
+from gui.product.kit import Button, Screen
+from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+from heist import rating, writing
+from heist.crew import CREW, CREW_BY_KEY, GADGETS
+from heist.levels import LEVELS, LEVELS_BY_NUMBER
+from heist.progress import ACHIEVEMENTS
+
+CX = WINDOW_WIDTH // 2
+PAGES = 10
+PAGE_SECONDS = 5.5          # the comic turns its own pages at this pace
+
+
+class HomeScreen(Screen):
+    def __init__(self, app):
+        super().__init__(app)
+        progress = app.progress
+        done = progress.cleared_count()
+        if done == 0:
+            play = "START YOUR CAREER"
+        elif done == len(LEVELS):
+            play = "REPLAY THE LAST CACHE"
+        else:
+            play = f"CONTINUE:  JOB {progress.next_job():02d}"
+        entries = [(play, "play"), ("PICK A JOB", "jobs"), ("THE CREW", "crew"),
+                   ("AI & DSA LAB", "lab"), ("THE CAREER PLAN", "story"), ("HOW TO PLAY", "how")]
+        self.buttons = [Button(label, action, (CX - 190, 288 + index * 54, 380, 44), size=25, primary=index == 0)
+                        for index, (label, action) in enumerate(entries)]
+        self.buttons += [Button("TROPHIES", "trophies", (40, 650, 160, 40), size=20),
+                         Button("SETTINGS", "settings", (212, 650, 160, 40), size=20),
+                         Button("CREDITS", "credits", (WINDOW_WIDTH - 372, 650, 160, 40), size=20),
+                         Button("QUIT", "quit", (WINDOW_WIDTH - 200, 650, 160, 40), size=20)]
+
+    def on_action(self, action):
+        app = self.app
+        if action == "play":
+            app.play_job(app.progress.next_job())
+        elif action == "jobs":
+            app.show_jobs()
+        elif action == "crew":
+            app.show_crew()
+        elif action == "lab":
+            app.show_main_menu()
+        elif action == "story":
+            app.show_comic()
+        elif action == "how":
+            app.show_how(self)
+        elif action == "trophies":
+            app.show_trophies()
+        elif action == "settings":
+            app.show_settings(self)
+        elif action == "credits":
+            app.show_credits()
+        elif action == "quit":
+            app.exit_game()
+
+    def on_escape(self):
+        pass
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.TEAL), (0, 0))
+        bob = math.sin(self.time * 2.2) * 6
+        kit.title(surface, "GRAND THEFT", 92, (CX, 86), kit.CREAM)
+        kit.title(surface, "ALGORITHM", 124, (CX, 176 + bob * 0.3), kit.YELLOW)
+        kit.text(surface, "CACHE ME IF YOU CAN", 30, kit.CREAM, (CX, 250), family="comic", outline=kit.INK)
+        frame = int(self.time * 7) % 3
+        thief = kit.picture(f"crew/{self.app.progress.thief}_walk{frame}", 330)
+        surface.blit(thief, thief.get_rect(midbottom=(250, 600 + bob)))
+        guard = kit.picture(f"guard/walk{frame}", 330, flip=True)
+        surface.blit(guard, guard.get_rect(midbottom=(WINDOW_WIDTH - 250, 600 - bob)))
+        self.draw_buttons(surface)
+        kit.text(surface, writing.TAGLINE, 18, kit.CREAM, (CX, 622), family="bubble")
+        stars = self.app.progress.total_stars()
+        kit.text(surface, f"{self.app.progress.cleared_count()} of {len(LEVELS)} jobs done   /   {stars} of "
+                 f"{len(LEVELS) * 3} stars", 15, kit.MINT, (CX, 668))
+        kit.text(surface, "Current occupation: " + writing.CAREER_TITLE, 12, (190, 226, 214), (CX, 696), bold=False)
+
+
+class ComicScreen(Screen):
+    """The opening comic, "The Career Plan": ten pages with their own soundtrack."""
+    music = "comic"
+
+    def __init__(self, app, then=None):
+        super().__init__(app)
+        self.page = 1
+        self.page_time = 0.0
+        self.turn = 1.0             # 0 = the turn just started, 1 = done
+        self.then = then or app.show_home
+
+    def handle_event(self, event):
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            self.finish()
+        elif event.type == pygame.KEYDOWN and event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_BACKSPACE):
+            self.go(-1)
+        elif event.type == pygame.KEYDOWN or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1):
+            self.go(1)
+
+    def go(self, step):
+        page = self.page + step
+        if page > PAGES:
+            self.finish()
+        elif page >= 1:
+            self.page = page
+            self.page_time = 0.0
+            self.turn = 0.0
+            audio.play("page_turn")
+
+    def finish(self):
+        self.app.settings.set("story_seen", True)
+        self.then()
+
+    def update(self, dt):
+        super().update(dt)
+        self.page_time += dt
+        self.turn = min(1.0, self.turn + dt * 4)
+        if self.page_time > PAGE_SECONDS:
+            self.go(1)
+
+    def draw(self, surface):
+        image = kit.picture(f"story/page{self.page:02d}.jpg")
+        if self.turn < 1.0 and self.page > 1:
+            surface.blit(kit.picture(f"story/page{self.page - 1:02d}.jpg"), (0, 0))
+            slide = int((1 - (1 - self.turn) ** 3) * WINDOW_WIDTH)
+            surface.blit(image, (WINDOW_WIDTH - slide, 0))
+        else:
+            surface.blit(image, (0, 0))
+        share = (self.page - 1 + min(1.0, self.page_time / PAGE_SECONDS)) / PAGES
+        pygame.draw.rect(surface, kit.INK, (0, WINDOW_HEIGHT - 6, WINDOW_WIDTH, 6))
+        pygame.draw.rect(surface, kit.YELLOW, (0, WINDOW_HEIGHT - 6, int(WINDOW_WIDTH * share), 6))
+        kit.text(surface, "ENTER next   /   ESC skip", 14, kit.CREAM, (WINDOW_WIDTH - 20, WINDOW_HEIGHT - 22),
+                 "midright", outline=kit.INK)
+
+
+class CrewScreen(Screen):
+    backdrop = kit.TEAL
+
+    def __init__(self, app, then=None):
+        super().__init__(app)
+        self.then = then or app.show_jobs
+        self.cards = [pygame.Rect(70 + index * 390, 110, 360, 520) for index in range(len(CREW))]
+        self.buttons = [Button("PICK  " + thief.name.upper(), thief.key,
+                               (card.x + 40, card.bottom - 62, card.width - 80, 46), size=24)
+                        for thief, card in zip(CREW, self.cards)]
+        self.buttons.append(self.back_button())
+        keys = [thief.key for thief in CREW]
+        self.selected = keys.index(app.progress.thief)
+
+    def on_action(self, action):
+        if action == "back":
+            self.app.show_home()
+        else:
+            self.app.progress.choose_thief(action)
+            self.then()
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.TEAL), (0, 0))
+        kit.title(surface, "PICK YOUR THIEF", 64, (CX, 56))
+        for index, (thief, card) in enumerate(zip(CREW, self.cards)):
+            chosen = index == self.selected
+            kit.panel(surface, card.move(0, -8 if chosen else 0), kit.CREAM if chosen else kit.PAPER, radius=20)
+            top = card.y - (8 if chosen else 0)
+            pose = kit.picture(f"crew/{thief.key}_pose", 200)
+            bob = math.sin(self.time * 3 + index) * 4 if chosen else 0
+            surface.blit(pose, pose.get_rect(midbottom=(card.x + 100, top + 222 + bob)))
+            x = card.x + 196
+            kit.text(surface, thief.name.upper(), 34, kit.INK, (x, top + 40), "midleft", family="comic")
+            for row, line in enumerate(kit.wrap(thief.title, 15, 150)):
+                kit.text(surface, line, 15, kit.RED, (x, top + 72 + row * 18), "midleft")
+            for row, (label, value) in enumerate(thief.stats.items()):
+                y = top + 122 + row * 24
+                kit.text(surface, label, 12, kit.PLUM, (x, y), "midleft")
+                for pip in range(5):
+                    colour = kit.TEAL if pip < value else (206, 190, 160)
+                    pygame.draw.rect(surface, colour, (x + 62 + pip * 17, y - 6, 13, 12), border_radius=3)
+            y = kit.paragraph(surface, '"' + thief.quote + '"', 15, kit.PLUM, (card.x + 24, top + 240, card.width - 48, 60),
+                              family="bubble", line_gap=5)
+            kit.text(surface, "ALWAYS ON:  " + thief.passive_name.upper(), 15, kit.TEAL, (card.x + 24, y + 14), "midleft", family="comic")
+            y = kit.paragraph(surface, thief.passive_text, 13, kit.INK, (card.x + 24, y + 28, card.width - 48, 40), line_gap=4, bold=False)
+            kit.text(surface, "Q:  " + thief.move_name.upper(), 15, kit.RED, (card.x + 24, y + 14), "midleft", family="comic")
+            kit.paragraph(surface, thief.move_text, 13, kit.INK, (card.x + 24, y + 28, card.width - 48, 60), line_gap=4, bold=False)
+        self.draw_buttons(surface)
+
+
+class JobsScreen(Screen):
+    backdrop = kit.PLUM
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.cards = [pygame.Rect(72 + (index % 4) * 290, 112 + (index // 4) * 214, 266, 196)
+                      for index in range(len(LEVELS))]
+        self.buttons = [Button("", ("job", level.number), card, enabled=app.progress.is_unlocked(level.number))
+                        for level, card in zip(LEVELS, self.cards)]
+        self.buttons += [Button("PACK KIT", "kit", (CX - 300, 642, 190, 44), size=22),
+                         Button("CHANGE THIEF", "crew", (CX - 95, 642, 190, 44), size=22),
+                         Button("DAILY HEIST", "daily", (CX + 110, 642, 190, 44), size=22),
+                         self.back_button()]
+        self.selected = min(app.progress.next_job(), len(LEVELS)) - 1
+
+    def on_action(self, action):
+        if action == "back":
+            self.app.show_home()
+        elif action == "kit":
+            self.app.show_kit()
+        elif action == "crew":
+            self.app.show_crew()
+        elif action == "daily":
+            self.app.show_daily()
+        else:
+            self.app.play_job(action[1])
+
+    @staticmethod
+    def _thumbnail(level):
+        def build():
+            image = pygame.Surface((28, 16))
+            vault = level.build_vault()
+            paint = {"teal": (28, 180, 142), "pink": (240, 104, 152), "frame": (78, 92, 152)}
+            for y in range(16):
+                for x in range(28):
+                    if vault.grid[y][x] == "#":
+                        colour = paint[level.wall_paint(x, y)]
+                    elif vault.is_restricted(x, y):
+                        colour = (240, 128, 112)
+                    else:
+                        colour = (247, 180, 130)
+                    image.set_at((x, y), colour)
+            return pygame.transform.scale(image, (238, 136))
+        return kit.remember(("thumb", level.number), build)
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.PLUM), (0, 0))
+        kit.title(surface, "PICK A JOB", 64, (CX, 56))
+        progress = self.app.progress
+        for index, (level, card) in enumerate(zip(LEVELS, self.cards)):
+            chosen = index == self.selected
+            open_job = progress.is_unlocked(level.number)
+            kit.panel(surface, card, kit.YELLOW if chosen and open_job else kit.CREAM, radius=16)
+            thumb = self._thumbnail(level)
+            surface.blit(thumb, (card.x + 14, card.y + 12))
+            pygame.draw.rect(surface, kit.INK, (card.x + 14, card.y + 12, 238, 136), 3, border_radius=4)
+            if not open_job:
+                veil = pygame.Surface((238, 136), pygame.SRCALPHA)
+                veil.fill((30, 18, 38, 215))
+                surface.blit(veil, (card.x + 14, card.y + 12))
+                lock = kit.picture("props/padlock", 40)
+                surface.blit(lock, lock.get_rect(center=(card.centerx, card.y + 66)))
+                kit.text(surface, f"Finish job {level.number - 1:02d} first", 14, kit.CREAM, (card.centerx, card.y + 108))
+            pygame.draw.circle(surface, kit.INK, (card.x + 30, card.y + 28), 17)
+            kit.text(surface, f"{level.number:02d}", 17, kit.YELLOW, (card.x + 30, card.y + 28), family="comic")
+            if progress.is_cleared(level.number):
+                kit.stars(surface, progress.stars(level.number), (card.right - 52, card.y + 30), 10, 2)
+            kit.text(surface, level.name.upper(), 23, kit.INK if open_job else (120, 104, 110),
+                     (card.centerx, card.bottom - 24), family="comic")
+        level = LEVELS[self.selected] if self.selected < len(LEVELS) else None
+        if level is not None:
+            if progress.is_unlocked(level.number):
+                best = progress.best_steps(level.number)
+                extra = f"A* par {rating.par_steps(level)} steps" + (f"   /   your best {best}" if best else "")
+                kit.text(surface, level.tagline, 19, kit.CREAM, (CX, 556), family="bubble")
+                kit.text(surface, "New here: " + level.teaches + "   /   " + extra, 15, kit.MINT, (CX, 586))
+            else:
+                kit.text(surface, "Locked. Banks are robbed in order here, like a proper queue.", 18, kit.CREAM,
+                         (CX, 566), family="bubble")
+        thief = CREW_BY_KEY[progress.thief]
+        kit.text(surface, f"{thief.name}   /   {progress.cleared_count()} of {len(LEVELS)} cleared   /   "
+                 f"{progress.total_stars()} stars", 15, kit.CREAM, (CX, 612))
+        for button in self.buttons[len(LEVELS):]:
+            button.draw(surface, self.buttons.index(button) == self.selected)
+
+
+class KitScreen(Screen):
+    backdrop = kit.PLUM
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.thief = CREW_BY_KEY[app.progress.thief]
+        self.cards = [pygame.Rect(140 + (index % 3) * 340, 150 + (index // 3) * 216, 320, 196)
+                      for index in range(len(GADGETS))]
+        self.buttons = [Button("", gadget.key, card, enabled=gadget.key in app.progress.gadgets)
+                        for gadget, card in zip(GADGETS, self.cards)]
+        self.buttons += [Button("DONE", "back", (CX - 110, 640, 220, 46), size=24), self.back_button()]
+        self.unlock_job = {level.unlocks: level.number for level in LEVELS if level.unlocks}
+
+    def on_action(self, action):
+        if action == "back":
+            self.app.show_jobs()
+        else:
+            self.app.progress.toggle_gadget(action, self.thief.gadget_slots)
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.PLUM), (0, 0))
+        kit.title(surface, "TOOLKIT", 64, (CX, 56))
+        progress = self.app.progress
+        packed = progress.packed_kit(self.thief) if not progress.kit else progress.kit
+        kit.text(surface, f"{self.thief.name} carries {self.thief.gadget_slots} gadgets   /   each works once per job   /   "
+                 "click to pack or unpack", 16, kit.CREAM, (CX, 112))
+        for index, (gadget, card) in enumerate(zip(GADGETS, self.cards)):
+            owned = gadget.key in progress.gadgets
+            is_packed = owned and gadget.key in packed
+            fill = kit.YELLOW if is_packed else (kit.CREAM if owned else (150, 136, 140))
+            kit.panel(surface, card, fill, radius=16, width=6 if index == self.selected else 4)
+            icon = kit.picture(f"props/{gadget.key}", 84) if owned else kit.dimmed(f"props/{gadget.key}", 84)
+            surface.blit(icon, icon.get_rect(center=(card.x + 70, card.y + 78)))
+            kit.text(surface, gadget.name.upper(), 28, kit.INK, (card.x + 132, card.y + 40), "midleft", family="comic")
+            if owned:
+                kit.paragraph(surface, gadget.text, 15, kit.INK, (card.x + 132, card.y + 64, 172, 80), line_gap=5)
+                slot = packed.index(gadget.key) + 1 if is_packed else 0
+                kit.text(surface, f"PACKED  /  KEY {slot}" if is_packed else "IN THE CUPBOARD", 15,
+                         kit.TEAL if is_packed else kit.PLUM, (card.centerx, card.bottom - 26), family="comic")
+            else:
+                kit.paragraph(surface, f"Finish job {self.unlock_job.get(gadget.key, 0):02d} to unlock.", 15,
+                              (70, 58, 68), (card.x + 132, card.y + 70, 172, 80))
+        kit.text(surface, f"Signature move (Q):  {self.thief.move_name}  -  always with you", 16, kit.MINT, (CX, 604))
+        for button in self.buttons[len(GADGETS):]:
+            button.draw(surface, self.buttons.index(button) == self.selected)
+
+
+HOW_ROWS = [
+    ("MOVE", "WASD or the arrow keys. Or click a tile: A* plans the walk for you."),
+    ("THE JOB", "Gold key, red lock, loot, green exit. One piece of loot is enough."),
+    ("STAY HIDDEN", "Purple tiles are camera beams, yellow tiles are what a guard sees. Do not stand in them."),
+    ("LIVES", "Three per job. Caught? You lose one and carry on from that very tile while the guards are dazed."),
+    ("Q", "Your signature move stuns guards. It needs a guard in reach and then a cooldown."),
+    ("1 - 4", "Gadgets. Each works once per job. Pack them on the Toolkit screen."),
+    ("E", "At a keypad lock: type the PIN instead of fetching the key."),
+    ("G", "Show the live A* route to your next objective."),
+    ("T", "Tech notes: Trap Detector, Security AI and the AI coach's Q-values."),
+    ("STUCK?", "Pause (P) and pick 'Need a hand?'. The trained Thief AI plays the job. Space takes over."),
+    ("STARS", "Escape. Escape without losing a life. Do it within 1.6 x the A* par."),
+]
+
+
+class HowScreen(Screen):
+    def __init__(self, app, previous):
+        super().__init__(app)
+        self.previous = previous
+        self.buttons = [self.back_button()]
+
+    def on_action(self, action):
+        if hasattr(self.previous, "phase"):         # came from a paused job: go straight back to it
+            self.app.resume(self.previous)
+        else:
+            self.app.show(self.previous)
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.TEAL), (0, 0))
+        kit.title(surface, "HOW TO PLAY", 60, (CX, 50))
+        for index, (name, words) in enumerate(HOW_ROWS):
+            row = pygame.Rect(90, 96 + index * 54, 1100, 46)
+            pygame.draw.rect(surface, kit.TEAL_DARK, row, border_radius=10)
+            pygame.draw.rect(surface, kit.INK, row, 2, border_radius=10)
+            kit.text(surface, name, 21, kit.YELLOW, (row.x + 100, row.centery), family="comic")
+            kit.text(surface, words, 15 if len(words) < 96 else 14, kit.CREAM, (row.x + 210, row.centery), "midleft")
+        self.draw_buttons(surface)
+
+
+class TrophiesScreen(Screen):
+    backdrop = kit.PLUM
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.buttons = [self.back_button()]
+
+    def on_action(self, action):
+        self.app.show_home()
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.PLUM), (0, 0))
+        earned = self.app.progress.achievements
+        kit.title(surface, "TROPHY CABINET", 60, (CX, 52))
+        kit.text(surface, f"{len(earned)} of {len(ACHIEVEMENTS)} earned", 16, kit.CREAM, (CX, 100))
+        for index, (key, name, words) in enumerate(ACHIEVEMENTS):
+            card = pygame.Rect(70 + (index % 2) * 580, 128 + (index // 2) * 94, 560, 82)
+            have = key in earned
+            kit.panel(surface, card, kit.CREAM if have else (120, 104, 116), radius=14, drop=4)
+            icon = kit.picture("props/trophy", 52) if have else kit.dimmed("props/trophy", 52)
+            surface.blit(icon, icon.get_rect(center=(card.x + 50, card.centery)))
+            kit.text(surface, name.upper(), 24, kit.INK if have else (62, 50, 62), (card.x + 98, card.y + 28), "midleft", family="comic")
+            kit.text(surface, words, 14, kit.PLUM if have else (62, 50, 62), (card.x + 98, card.y + 56), "midleft")
+        self.draw_buttons(surface)
+
+
+class CreditsScreen(Screen):
+    def __init__(self, app):
+        super().__init__(app)
+        self.buttons = [self.back_button()]
+
+    def on_action(self, action):
+        self.app.show_home()
+
+    def draw(self, surface):
+        surface.blit(kit.sunburst(kit.TEAL), (0, 0))
+        scroll = 720 - self.time * 46
+        height = len(writing.CREDITS) * 120 + 760
+        scroll = 720 - (self.time * 46) % height
+        for index, (head, body) in enumerate(writing.CREDITS):
+            y = scroll + index * 120
+            if -80 < y < WINDOW_HEIGHT + 40:
+                if index == 0:
+                    kit.title(surface, head, 70, (CX, y))
+                else:
+                    kit.text(surface, head.upper(), 32, kit.YELLOW, (CX, y), family="comic", outline=kit.INK)
+                kit.text(surface, body, 17, kit.CREAM, (CX, y + 40), family="bubble")
+        frame = int(self.time * 8) % 3
+        for index, thief in enumerate(CREW):
+            x = (self.time * 150 + index * 150) % (WINDOW_WIDTH + 700) - 250
+            image = kit.picture(f"crew/{thief.key}_walk{frame}", 110)
+            surface.blit(image, image.get_rect(midbottom=(x, 706)))
+        x = (self.time * 150 - 330) % (WINDOW_WIDTH + 700) - 250
+        guard = kit.picture(f"guard/walk{frame}", 120)
+        surface.blit(guard, guard.get_rect(midbottom=(x, 708)))
+        self.draw_buttons(surface)

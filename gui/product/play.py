@@ -1,0 +1,766 @@
+"""
+play.py - One campaign job on screen.
+
+    briefing -> playing -> (caught: lose a life, carry on) -> debrief
+                   |-- keypad (E at a PIN lock)
+                   |-- pause menu (P or Esc)
+                   '-- AI coach ("Need a hand?")
+
+The rules live in heist/game.py; this file reads the keyboard and mouse, steps
+the game eight times a second and draws the HUD.  Where an algorithm from the
+project is at work, it is the real one:
+
+    click to walk     A* (algorithms/astar.py) plans the route to the clicked tile
+    G  route          A* to the current objective, redrawn every tick
+    T  tech notes     Trap Detector verdict, the Security AI's last action,
+                      the coach's Q-values
+    debrief           par and the BFS / A* / Greedy table come from heist/rating.py
+"""
+
+import pygame
+
+from ai.security_controller import load_security_controller
+from algorithms import astar
+from algorithms.trap_detector import GameTrapDetector
+from environment import game as rules
+from environment.game import ALERT_NAMES, SECURITY_ACTION_NAMES
+from environment.mission import objective_target
+from gui.audio import audio
+from gui.product import kit
+from gui.product.board import Board, BOARD_X, BOARD_Y, BOARD_W, BOARD_H, TILE, tile_at
+from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+from heist import rating, writing
+from heist.coach import Coach, coach_available
+from heist.crew import CREW_BY_KEY, GADGETS_BY_KEY
+from heist.game import HeistGame, LIVES, EVENT_LIFE_LOST, EVENT_DOOR_RELOCKED
+from heist.levels import LEVELS, LEVELS_BY_NUMBER
+from heist.progress import earned_achievements, ACHIEVEMENT_NAMES
+
+TICK = 0.125                # seconds per game tick
+RIVAL_PACE = 3              # the rival AI acts on every third tick (a head start for humans)
+CAPTURE_TIME = 1.7          # the "CAUGHT!" interruption
+MOVE_KEYS = {
+    pygame.K_w: rules.ACTION_UP, pygame.K_UP: rules.ACTION_UP,
+    pygame.K_s: rules.ACTION_DOWN, pygame.K_DOWN: rules.ACTION_DOWN,
+    pygame.K_a: rules.ACTION_LEFT, pygame.K_LEFT: rules.ACTION_LEFT,
+    pygame.K_d: rules.ACTION_RIGHT, pygame.K_RIGHT: rules.ACTION_RIGHT,
+}
+STEP_ACTION = {(0, -1): rules.ACTION_UP, (0, 1): rules.ACTION_DOWN,
+               (-1, 0): rules.ACTION_LEFT, (1, 0): rules.ACTION_RIGHT}
+EVENT_SOUNDS = {
+    rules.EVENT_KEY_COLLECTED: "key_pickup", rules.EVENT_LOOT_COLLECTED: "loot_pickup",
+    rules.EVENT_ENERGY_COLLECTED: "energy_pickup", rules.EVENT_DOOR_UNLOCKED: "door_unlock",
+    rules.EVENT_DOOR_LOCKED: "door_denied", rules.EVENT_ENTERED_RESTRICTED: "restricted",
+    rules.EVENT_SPOTTED_BY_GUARD: "spotted_guard", rules.EVENT_SPOTTED_BY_CAMERA: "spotted_camera",
+    rules.EVENT_NEED_LOOT: "door_denied", EVENT_DOOR_RELOCKED: "door_relock",
+}
+EVENT_WORDS = {
+    rules.EVENT_KEY_COLLECTED: ("KEY!", kit.YELLOW), rules.EVENT_LOOT_COLLECTED: ("KA-CHING!", kit.YELLOW),
+    rules.EVENT_ENERGY_COLLECTED: ("+25", kit.GREEN), rules.EVENT_DOOR_UNLOCKED: ("CLICK!", kit.GREEN),
+    rules.EVENT_DOOR_LOCKED: ("LOCKED", kit.RED), rules.EVENT_NEED_LOOT: ("NO LOOT, NO EXIT", kit.RED),
+    rules.EVENT_SPOTTED_BY_GUARD: ("OYE!", kit.RED), rules.EVENT_SPOTTED_BY_CAMERA: ("SPOTTED!", kit.PURPLE),
+}
+GADGET_SOUNDS = {"smoke": "smoke", "mouse": "squeak", "jammer": "jam", "drink": "gulp",
+                 "id": "beep_ok", "emp": "zap"}
+ALERT_WORDS = ["ALL QUIET", "SUSPICIOUS", "ALARM!"]
+ALERT_COLOURS = [kit.MINT, kit.YELLOW, kit.RED]
+
+
+class PlayScreen:
+    music = "heist"
+    mute_key = False            # M is not needed here; keys are busy
+
+    def __init__(self, app, level, coached=False):
+        self.app = app
+        self.level = level
+        self.thief = CREW_BY_KEY[app.progress.thief]
+        self.kit = app.progress.packed_kit(self.thief)
+        self.game = HeistGame(level, self.thief, self.kit)
+        self.board = Board(level, self.game.vault)
+        self.security_ai = load_security_controller() if level.learning_security else None
+        self.rival = None
+        self.rival_ai = None
+        self.rival_steps = None
+        if level.rival and coach_available():
+            # The rival is the same trained Thief AI the coach uses, on its own copy
+            # of the job: three lives, Faiq's move, and the Security AI against it too.
+            self.rival = HeistGame(level, CREW_BY_KEY["faiq"])
+            self.rival_ai = Coach(self.rival)
+            self.rival_security = load_security_controller() if level.learning_security else None
+        self.coach = Coach(self.game) if coached and coach_available() else None
+        self.assisted = self.coach is not None
+        self.trap = GameTrapDetector()
+        self.trap_ok = True
+        self.phase = "brief"
+        self.time = 0.0
+        self.clock = 0.0            # seconds since the last tick
+        self.phase_time = 0.0
+        self.held = []              # movement keys held down, newest last
+        self.path = []              # tiles still to walk after a click
+        self.show_route = False
+        self.tech = self.coach is not None
+        self.route = None
+        self.speech = ""
+        self.speech_time = 0.0
+        self.tips = list(level.tutorial)
+        self.moved = False
+        self.pin_text = ""
+        self.pin_shake = 0.0
+        self.menu = []              # buttons of the pause menu or the debrief
+        self.selected = 0
+        self.summary = None
+        self.new_trophies = []
+        self.unlocked = None
+        self.last_alert = 0
+        self.rejection = writing.REJECTIONS[(level.number * 3 + app.progress.fails.get(level.number, 0))
+                                            % len(writing.REJECTIONS)]
+        self.cursor = None
+
+    # ---------------------------------------------------------------- helpers --
+    def say(self, words, seconds=4.0):
+        self.speech = words
+        self.speech_time = seconds
+
+    def tip(self, trigger):
+        """Show the next tutorial line that waits for this trigger (each is shown once)."""
+        for index, (wanted, words) in enumerate(self.tips):
+            if wanted == trigger:
+                del self.tips[index]
+                key = f"{self.level.number}:{wanted}:{index}"
+                self.say(words, 7.0)
+                self.app.progress.mark_tip(key)
+                return True
+        return False
+
+    def objective(self):
+        game, thief = self.game, self.game.thief
+        if thief.has_loot:
+            return "GET TO THE GREEN EXIT"
+        locked = bool(game.vault.locked_doors) and not self._loot_reachable()
+        if locked and thief.has_key:
+            return "OPEN THE RED LOCK"
+        if locked:
+            return "FIND THE GOLD KEY" + ("  /  OR CRACK THE KEYPAD" if self.level.pin else "")
+        return "GRAB THE LOOT"
+
+    def _loot_reachable(self):
+        return objective_target(self.game) in [tile for tile, kind in self.game.vault.items.items()
+                                               if kind in ("gold", "gem")]
+
+    def _plan_route(self):
+        target = objective_target(self.game)
+        if target is None:
+            return None
+        return astar.find_path(self.game.vault, self.game.thief.position, target, through_locked_doors=True)
+
+    # ------------------------------------------------------------------ input --
+    def handle_event(self, event):
+        if event.type == pygame.KEYUP and event.key in self.held:
+            self.held.remove(event.key)
+        if self.phase == "brief":
+            if (event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER)) \
+                    or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1):
+                self._start()
+            elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                self.app.show_jobs()
+        elif self.phase in ("paused", "over"):
+            self._menu_event(event)
+        elif self.phase == "pin":
+            self._pin_event(event)
+        elif self.phase == "play":
+            self._play_event(event)
+
+    def _start(self):
+        self.phase = "play"
+        audio.play("mission_start")
+        if self.coach:
+            self.say(writing.pick(writing.COACH_LINES), 5.0)
+        elif not self.tip("start") and self.level.intro:
+            self.say(self.level.intro[-1], 4.0)
+
+    def _play_event(self, event):
+        if event.type == pygame.MOUSEMOTION:
+            self.cursor = tile_at(event.pos)
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._click(event.pos)
+            return
+        if event.type != pygame.KEYDOWN:
+            return
+        key = event.key
+        if key in (pygame.K_p, pygame.K_ESCAPE):
+            self._pause()
+        elif key == pygame.K_t:
+            self.tech = not self.tech
+            audio.play("ui_toggle")
+        elif key == pygame.K_g:
+            self.show_route = not self.show_route
+            audio.play("ui_toggle")
+        elif self.coach:
+            if key == pygame.K_SPACE:
+                self.coach = None
+                self.say("Your turn. No pressure.", 4.0)
+                audio.play("ui_confirm")
+        elif key in MOVE_KEYS:
+            self.held.append(key)
+            self.path = []
+        elif key == pygame.K_q:
+            self._signature()
+        elif key == pygame.K_e:
+            self._open_keypad()
+        elif pygame.K_1 <= key <= pygame.K_4:
+            self._gadget(key - pygame.K_1)
+
+    def _click(self, position):
+        for index, rect in enumerate(self._slot_rects()):
+            if rect.collidepoint(position):
+                if index == 0:
+                    self._signature()
+                else:
+                    self._gadget(index - 1)
+                return
+        if self._pause_rect().collidepoint(position):
+            self._pause()
+            return
+        tile = tile_at(position)
+        if tile is None or self.coach:
+            return
+        if self.game.pin_door_in_reach() == tile:
+            self._open_keypad()
+            return
+        path = astar.find_path(self.game.vault, self.game.thief.position, tile, through_locked_doors=True)
+        if path and len(path) > 1:
+            self.path = list(path[1:])
+            self.held = []
+            audio.play("ui_click")
+        else:
+            audio.play("door_denied")
+
+    def _signature(self):
+        if self.coach:
+            return
+        if not self.game.move_ready():
+            self.say("Signature move is still cooling down.", 2.0)
+            audio.play("door_denied")
+        elif not self.game.use_move():
+            self.say("No guard in reach. Get closer, carefully.", 2.5)
+            audio.play("door_denied")
+        else:
+            audio.play("stun")
+            self._show_effects()
+
+    def _gadget(self, slot):
+        if self.coach or slot >= len(self.kit):
+            return
+        key = self.kit[slot]
+        if self.game.use_gadget(key):
+            audio.play(GADGET_SOUNDS.get(key, "ui_confirm"))
+            self.say(GADGETS_BY_KEY[key].joke, 4.0)
+            self._show_effects()
+        else:
+            audio.play("door_denied")
+
+    def _show_effects(self):
+        for effect in self.game.pop_effects():
+            self.board.show(effect, self.thief.key)
+
+    # -- keypad -----------------------------------------------------------------
+    def _open_keypad(self):
+        if self.game.pin_door_in_reach() is None:
+            if self.level.pin:
+                self.say("Stand next to the red lock to use the keypad.", 3.0)
+            return
+        self.phase = "pin"
+        self.pin_text = ""
+        self.held = []
+        self.path = []
+        audio.play("ui_toggle")
+
+    def _pin_event(self, event):
+        if event.type != pygame.KEYDOWN:
+            return
+        if event.key == pygame.K_ESCAPE:
+            self.phase = "play"
+        elif event.key == pygame.K_BACKSPACE:
+            self.pin_text = self.pin_text[:-1]
+        elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            if len(self.pin_text) == len(self.level.pin_code):
+                opened = self.game.try_pin(self.pin_text)
+                audio.play("unlock" if opened else "beep_bad")
+                self._show_effects()
+                if opened:
+                    self.phase = "play"
+                    self.say("Finally, an interview that went well.", 4.0)
+                else:
+                    self.pin_text = ""
+                    self.pin_shake = 0.4
+        elif event.unicode.isdigit() and len(self.pin_text) < len(self.level.pin_code):
+            self.pin_text += event.unicode
+            audio.play("keytap")
+
+    # -- menus -------------------------------------------------------------------
+    def _pause(self):
+        self.phase = "paused"
+        self.held = []
+        self.selected = 0
+        audio.set_ducked(True)
+        audio.play("ui_toggle")
+        entries = [("RESUME", "resume"), ("RESTART JOB", "retry")]
+        if coach_available():
+            entries.append(("NEED A HAND? WATCH THE AI", "coach"))
+        entries += [("HOW TO PLAY", "how"), ("PICK A JOB", "jobs"), ("MAIN MENU", "home")]
+        self.menu = self._column(entries, 250)
+
+    @staticmethod
+    def _column(entries, top, width=420, centre=WINDOW_WIDTH // 2):
+        return [kit.Button(label, action, (centre - width // 2, top + index * 58, width, 46), size=24)
+                for index, (label, action) in enumerate(entries)]
+
+    def _menu_event(self, event):
+        if event.type == pygame.MOUSEMOTION:
+            for index, button in enumerate(self.menu):
+                if button.rect.collidepoint(event.pos) and index != self.selected:
+                    self.selected = index
+                    audio.play("ui_hover")
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for button in self.menu:
+                if button.rect.collidepoint(event.pos):
+                    self._menu_action(button.action)
+                    return
+        elif event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_ESCAPE, pygame.K_p) and self.phase == "paused":
+                self._menu_action("resume")
+            elif event.key in (pygame.K_UP, pygame.K_w, pygame.K_LEFT, pygame.K_a):
+                self.selected = (self.selected - 1) % len(self.menu)
+                audio.play("ui_hover")
+            elif event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
+                self.selected = (self.selected + 1) % len(self.menu)
+                audio.play("ui_hover")
+            elif event.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                self._menu_action(self.menu[self.selected].action)
+
+    def _menu_action(self, action):
+        audio.play("ui_confirm")
+        audio.set_ducked(False)
+        if action == "resume":
+            self.phase = "play"
+        elif action in ("retry", "coach") and getattr(self.level, "daily", False):
+            self.app.show_daily(coached=action == "coach")
+        elif action == "retry":
+            self.app.play_job(self.level.number)
+        elif action == "coach":
+            self.app.play_job(self.level.number, coached=True)
+        elif action == "next":
+            self.app.play_job(min(self.level.number + 1, LEVELS[-1].number))
+        elif action == "jobs":
+            self.app.show_jobs()
+        elif action == "how":
+            self.app.show_how(self)
+        elif action == "home":
+            self.app.show_home()
+        elif action == "credits":
+            self.app.show_credits()
+
+    # ----------------------------------------------------------------- update --
+    def update(self, dt):
+        self.time += dt
+        self.phase_time += dt
+        self.board.update(dt)
+        self.pin_shake = max(0.0, self.pin_shake - dt)
+        if self.speech_time > 0:
+            self.speech_time -= dt
+        if self.phase == "capture":
+            if self.phase_time >= CAPTURE_TIME:
+                self.phase = "play"
+                self.clock = 0.0
+                self.say("Guards are dazed. Move!", 3.0)
+            return
+        if self.phase != "play":
+            return
+        self.clock += dt
+        while self.clock >= TICK and self.phase == "play":
+            self.clock -= TICK
+            self._tick()
+
+    def _next_action(self):
+        if self.held:
+            return MOVE_KEYS[self.held[-1]]
+        if self.path:
+            x, y = self.game.thief.position
+            nx, ny = self.path[0]
+            action = STEP_ACTION.get((nx - x, ny - y))
+            if action is None:                  # pushed off the route: stop
+                self.path = []
+                return rules.ACTION_WAIT
+            return action
+        return rules.ACTION_WAIT
+
+    def _tick(self):
+        game = self.game
+        self.board.snap(game, self.rival)
+        before = game.thief.position
+        security_action = self.security_ai.choose_action(game) if self.security_ai else None
+        if self.coach:
+            _state, _reward, _done, info = self.coach.act(security_action)
+        else:
+            _state, _reward, _done, info = game.step(self._next_action(), security_action)
+        if self.path and game.thief.position == self.path[0]:
+            self.path.pop(0)
+        elif self.path and game.thief.position == before:
+            self.path = []                      # a wall, a lock or a guard got in the way
+        if game.thief.position != before:
+            audio.step(0.5)
+            if not self.moved:
+                self.moved = True
+                self.tip("moved")
+        self._show_effects()
+        self._react(info["events"])
+        if self.rival is not None and not self.rival.is_over() and game.tick % RIVAL_PACE == 0:
+            security = self.rival_security.choose_action(self.rival) if self.rival_security else None
+            self.rival_ai.act(security)
+            if self.rival.status == rules.STATUS_WON:
+                self.rival_steps = self.rival.tick
+                self.say("The rival AI just walked out with its copy of the loot.", 5.0)
+        if game.alert_level != self.last_alert:
+            audio.play(("alert_calm", "alert_suspicious", "alert_alarm")[game.alert_level])
+            self.last_alert = game.alert_level
+        audio.set_tension(game.alert_level)
+        if game.tick % 4 == 0:
+            self.trap_ok = self.trap.can_finish(game.get_state())
+        self.route = self._plan_route() if (self.show_route or self.tech) else None
+        if game.is_over():
+            self._finish()
+
+    def _react(self, events):
+        position = self.game.thief.position
+        for event in events:
+            if event in EVENT_SOUNDS:
+                audio.play(EVENT_SOUNDS[event])
+            if event in EVENT_WORDS:
+                words, colour = EVENT_WORDS[event]
+                self.board.say(words, position, colour)
+            if event in (rules.EVENT_KEY_COLLECTED, rules.EVENT_LOOT_COLLECTED, rules.EVENT_ENERGY_COLLECTED):
+                self.board.burst(position, kit.YELLOW)
+            self.tip(event)
+            if event == EVENT_DOOR_RELOCKED and self.security_ai:
+                self.say("Security AI: LOCK DOOR. It learned that one in training.", 4.0)
+            if event == EVENT_LIFE_LOST:
+                self.phase = "capture"
+                self.phase_time = 0.0
+                self.held = []
+                self.path = []
+                audio.play("life_lost")
+                audio.play("caught", 0.7)
+                self.board.flash(kit.RED, 0.5)
+                self.say(writing.pick(writing.CAUGHT_LINES), 4.0)
+
+    # ---------------------------------------------------------------- the end --
+    def _finish(self):
+        game, progress = self.game, self.app.progress
+        won = game.status == rules.STATUS_WON
+        par = rating.par_steps(self.level)
+        steps = game.thief.steps_taken
+        loot_left = sum(1 for kind in game.vault.items.values() if kind in ("gold", "gem"))
+        self.summary = {
+            "won": won, "level": self.level.number, "captures": game.captures, "lives": game.lives,
+            "steps": steps, "par": par, "assisted": self.assisted, "times_seen": game.times_seen,
+            "gadgets_used": game.gadgets_used, "moves_used": game.moves_used, "loot_left": loot_left,
+            "pin_opened": game.pin_opened, "pin_fails": game.pin_fails, "status": game.status,
+            "beat_rival": bool(won and self.rival is not None and self.rival_steps is None),
+            "stars": rating.stars(won, game.captures, steps, par, self.assisted),
+            "grade": rating.grade(steps, par), "ticks": game.tick,
+        }
+        daily = getattr(self.level, "daily", False)
+        if won:
+            self.unlocked = None if daily else progress.record_clear(self.level.number, self.summary["stars"], steps)
+            audio.play("win")
+            audio.play("star", 0.8)
+        else:
+            progress.record_fail(self.level.number)
+            audio.play("fail")
+        self.new_trophies = progress.award(earned_achievements(progress, self.summary))
+        self.phase = "over"
+        self.phase_time = 0.0
+        self.held = []
+        self.selected = 0
+        audio.set_tension(0)
+        last = self.level.number == LEVELS[-1].number
+        if won:
+            entries = [] if daily else ([("ROLL CREDITS", "credits")] if last else [("NEXT JOB", "next")])
+            entries += [("REPLAY", "retry"), ("PICK A JOB", "jobs")]
+        else:
+            entries = [("TRY AGAIN", "retry")]
+            if coach_available():
+                entries.append(("NEED A HAND? LET THE AI SHOW YOU", "coach"))
+                if progress.help_offered(self.level.number):
+                    self.selected = 1
+            entries.append(("PICK A JOB", "jobs"))
+        self.menu = self._column(entries, 492, width=440, centre=WINDOW_WIDTH // 2 + 150)
+
+    # ------------------------------------------------------------------- draw --
+    def draw(self, surface):
+        surface.fill(kit.PLUM_DARK)
+        game = self.game
+        alpha = self.clock / TICK if self.phase == "play" else 1.0
+        cursor = self.cursor if self.phase == "play" and not self.coach else None
+        self.board.draw(surface, game, alpha, self.time, self.route if self.show_route else None,
+                        self.rival, cursor)
+        self._draw_top(surface)
+        self._draw_left(surface)
+        self._draw_right(surface)
+        self._draw_bottom(surface)
+        if self.tech and self.phase in ("play", "capture"):
+            self._draw_tech(surface)
+        if self.coach and self.phase == "play":
+            kit.panel(surface, (WINDOW_WIDTH // 2 - 290, 48, 580, 34), kit.BLUE, radius=12, drop=3, width=3)
+            kit.text(surface, "THE TRAINED THIEF AI IS PLAYING   /   SPACE: TAKE OVER", 16, kit.INK,
+                     (WINDOW_WIDTH // 2, 65))
+        if self.phase == "brief":
+            self._draw_brief(surface)
+        elif self.phase == "capture":
+            self._draw_capture(surface)
+        elif self.phase == "pin":
+            self._draw_keypad(surface)
+        elif self.phase == "paused":
+            kit.shade(surface)
+            kit.title(surface, "PAUSED", 76, (WINDOW_WIDTH // 2, 170))
+            for index, button in enumerate(self.menu):
+                button.draw(surface, index == self.selected)
+        elif self.phase == "over":
+            self._draw_debrief(surface)
+
+    def _draw_top(self, surface):
+        game = self.game
+        number = "DAILY" if getattr(self.level, "daily", False) else f"{self.level.number:02d}"
+        kit.text(surface, f"{number}  /  {self.level.name.upper()}", 24, kit.YELLOW,
+                 (BOARD_X + 4, 20), "midleft", family="comic")
+        kit.text(surface, self.objective(), 22, kit.CREAM, (WINDOW_WIDTH // 2, 20), family="comic")
+        colour = ALERT_COLOURS[game.alert_level]
+        if game.alert_level == 2 and int(self.time * 6) % 2:
+            colour = kit.CREAM
+        kit.text(surface, ALERT_WORDS[game.alert_level], 24, colour, (BOARD_X + BOARD_W - 4, 20),
+                 "midright", family="comic")
+
+    def _draw_left(self, surface):
+        game, x = self.game, 40
+        portrait = kit.picture(f"crew/{self.thief.key}_walk1", 62)
+        surface.blit(portrait, portrait.get_rect(center=(x, 84)))
+        kit.text(surface, self.thief.name.upper(), 17, kit.YELLOW, (x, 128), family="comic")
+        for life in range(LIVES):
+            kit.heart(surface, (x - 22 + life * 22, 152), 8, life < game.lives)
+        kit.text(surface, "ENERGY", 13, kit.CREAM, (x, 190), family="comic")
+        energy = game.thief.energy / 100.0
+        kit.bar(surface, (12, 204, 56, 10), energy, kit.MINT if energy > 0.3 else kit.RED)
+        kit.text(surface, str(int(game.thief.energy)), 15, kit.MINT if energy > 0.3 else kit.RED, (x, 230))
+        key = kit.picture("props/key", 36) if game.thief.has_key else kit.dimmed("props/key", 36)
+        surface.blit(key, key.get_rect(center=(x, 300)))
+        kit.text(surface, "GOT IT" if game.thief.has_key else "KEY", 13, kit.CREAM, (x, 332), family="comic")
+        gold = kit.picture("props/gold", 34) if game.thief.has_loot else kit.dimmed("props/gold", 34)
+        surface.blit(gold, gold.get_rect(center=(x, 388)))
+        kit.text(surface, f"LOOT x{game.thief.loot_count}", 13, kit.CREAM, (x, 418), family="comic")
+        if self.rival is not None:
+            kit.text(surface, "RIVAL AI", 12, kit.BLUE, (x, 480), family="comic")
+            state = "OUT!" if self.rival_steps else ("BUSTED" if self.rival.is_over() else "ROBBING")
+            kit.text(surface, state, 14, kit.CREAM, (x, 498), family="comic")
+        if self.show_route and self.route:
+            kit.text(surface, "A* ROUTE", 12, kit.MINT, (x, 560), family="comic")
+            kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.MINT, (x, 578), family="comic")
+
+    def _slot_rects(self):
+        x = BOARD_X + BOARD_W + 12
+        return [pygame.Rect(x, 52 + index * 92, 56, 56) for index in range(1 + len(self.kit))]
+
+    def _pause_rect(self):
+        return pygame.Rect(BOARD_X + BOARD_W + 12, 600, 56, 56)
+
+    def _draw_right(self, surface):
+        game = self.game
+        art = {"laibah": "props/heel", "sarah": "props/pin", "faiq": "props/gum"}[self.thief.key]
+        slots = [("Q", art, game.move_ready(), "MOVE")]
+        for index, key in enumerate(self.kit):
+            slots.append((str(index + 1), f"props/{key}", game.can_use(key), GADGETS_BY_KEY[key].name.upper()))
+        for rect, (hot, picture, ready, label) in zip(self._slot_rects(), slots):
+            kit.panel(surface, rect, (88, 60, 96) if ready else (56, 40, 62), radius=12, drop=4, width=3)
+            image = kit.picture(picture, 40) if ready else kit.dimmed(picture, 40)
+            surface.blit(image, image.get_rect(center=rect.center))
+            pygame.draw.circle(surface, kit.YELLOW if ready else kit.GREY, rect.topleft, 11)
+            pygame.draw.circle(surface, kit.INK, rect.topleft, 11, 2)
+            kit.text(surface, hot, 13, kit.INK, rect.topleft)
+            kit.text(surface, label, 12, kit.CREAM if ready else kit.GREY, (rect.centerx, rect.bottom + 14),
+                     family="comic")
+        if not game.move_ready() and not game.is_over():
+            rect = self._slot_rects()[0]
+            kit.text(surface, f"{game.move_cooldown / 8.0:.1f}s", 15, kit.CREAM, rect.center, outline=kit.INK)
+        rect = self._pause_rect()
+        kit.panel(surface, rect, (88, 60, 96), radius=12, drop=4, width=3)
+        pygame.draw.rect(surface, kit.CREAM, (rect.centerx - 10, rect.y + 16, 7, 24), border_radius=2)
+        pygame.draw.rect(surface, kit.CREAM, (rect.centerx + 3, rect.y + 16, 7, 24), border_radius=2)
+        kit.text(surface, "P", 12, kit.CREAM, (rect.centerx, rect.bottom + 14), family="comic")
+
+    def _draw_bottom(self, surface):
+        y = BOARD_Y + BOARD_H + 20
+        words = self.speech if self.speech_time > 0 else writing.IDLE_LINES[int(self.time / 9) % len(writing.IDLE_LINES)]
+        size = 17 if len(words) < 70 else 14
+        width = min(760, kit.font(size, "bubble").size(words)[0] + 40)
+        rect = pygame.Rect(BOARD_X, y - 15, max(300, width), 30)
+        kit.panel(surface, rect, kit.CREAM if self.speech_time > 0 else kit.PAPER, radius=10, drop=3, width=3)
+        kit.text(surface, words, size, kit.INK, rect.center, family="bubble")
+        hint = "G route   T tech notes   P pause"
+        if not self.trap_ok:
+            kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
+                     (BOARD_X + BOARD_W, y), "midright")
+        else:
+            kit.text(surface, hint, 14, (170, 150, 176), (BOARD_X + BOARD_W, y), "midright")
+
+    def _draw_tech(self, surface):
+        lines = [("TECH NOTES  (T hides)", kit.YELLOW)]
+        if self.route:
+            lines.append((f"A* to objective: {len(self.route) - 1} moves", kit.MINT))
+        lines.append(("Trap Detector (DFS): " + ("can still finish" if self.trap_ok else "TRAPPED"),
+                      kit.MINT if self.trap_ok else kit.RED))
+        lines.append((f"Alert: {ALERT_NAMES[self.game.alert_level]}   tick {self.game.tick}", kit.CREAM))
+        if self.security_ai:
+            lines.append(("Security AI (Q-learning): " + SECURITY_ACTION_NAMES[self.security_ai.last_action], kit.PINK))
+        if self.coach:
+            notes = self.coach.explain()
+            lines.append(("Thief AI goal: " + notes["goal"] + "   step: " + notes["action"], kit.BLUE))
+            lines.append(("state  " + "  ".join(f"{name}={int(value)}" for name, value in notes["state"]), kit.CREAM))
+            for name, value in notes["q_values"][:4]:
+                lines.append((f"   Q[{name}] = {value:.2f}", kit.CREAM))
+            lines.append((f"reward of last step: {notes['reward']:+.1f}   A* plans: {notes['plans']}", kit.CREAM))
+        height = 14 + len(lines) * 19
+        rect = pygame.Rect(BOARD_X + 8, BOARD_Y + BOARD_H - height - 8, 470, height)
+        box = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(box, (24, 14, 32, 215), box.get_rect(), border_radius=10)
+        surface.blit(box, rect)
+        pygame.draw.rect(surface, kit.INK, rect, 2, border_radius=10)
+        for index, (words, colour) in enumerate(lines):
+            kit.text(surface, words, 14, colour, (rect.x + 12, rect.y + 16 + index * 19), "midleft")
+
+    def _draw_brief(self, surface):
+        kit.shade(surface, 190)
+        card = pygame.Rect(150, 70, 980, 580)
+        kit.panel(surface, card, kit.CREAM, radius=22)
+        kit.text(surface, "TODAY ONLY" if getattr(self.level, "daily", False) else f"JOB {self.level.number:02d}", 22, kit.RED, (card.x + 40, card.y + 40), "midleft", family="comic")
+        kit.title(surface, self.level.name.upper(), 68, (card.x + 40, card.y + 92), kit.YELLOW, "midleft")
+        kit.text(surface, self.level.tagline, 19, kit.INK, (card.x + 42, card.y + 146), "midleft", family="bubble")
+        y = kit.paragraph(surface, self.level.brief, 19, kit.INK, (card.x + 42, card.y + 182, 560, 200), line_gap=8)
+        kit.text(surface, "NEW:  " + self.level.teaches, 18, kit.TEAL, (card.x + 42, y + 18), "midleft")
+        par = rating.par_steps(self.level)
+        kit.text(surface, f"A* par: {par} steps", 16, kit.PLUM, (card.x + 42, y + 48), "midleft")
+        note = pygame.Rect(card.x + 40, card.bottom - 190, 570, 120)
+        kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
+        kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 20), "midleft")
+        kit.paragraph(surface, self.rejection[1], 14, kit.INK, (note.x + 16, note.y + 36, note.width - 32, 80),
+                      line_gap=4, bold=False)
+        pose = kit.picture(f"crew/{self.thief.key}_pose", 330)
+        surface.blit(pose, pose.get_rect(midbottom=(card.right - 180, card.bottom - 70)))
+        kit.text(surface, f"{self.thief.name}: {self.thief.move_name} (Q)", 16, kit.INK,
+                 (card.right - 180, card.bottom - 52), family="comic")
+        packed = ", ".join(GADGETS_BY_KEY[key].name for key in self.kit) or "no gadgets yet"
+        kit.text(surface, "Kit: " + packed, 14, kit.PLUM, (card.right - 180, card.bottom - 30))
+        words = "PRESS ENTER TO WATCH THE AI" if self.coach else "PRESS ENTER TO START"
+        kit.text(surface, words, 24, kit.INK, (card.x + 325, card.bottom - 36), family="comic")
+
+    def _draw_capture(self, surface):
+        t = self.phase_time
+        kit.shade(surface, int(min(150, t * 600)))
+        grow = min(1.0, t * 5)
+        kit.title(surface, "CAUGHT!", int(60 + 50 * grow), (WINDOW_WIDTH // 2, 210), kit.RED)
+        caught = kit.picture(f"crew/{self.thief.key}_caught", 230)
+        surface.blit(caught, caught.get_rect(center=(WINDOW_WIDTH // 2 - 130, 400)))
+        guard = kit.picture("guard/laugh", 230)
+        surface.blit(guard, guard.get_rect(center=(WINDOW_WIDTH // 2 + 140, 400)))
+        for life in range(LIVES):
+            lost = life == self.game.lives
+            size = 20 if not lost else int(20 * max(0.0, 1 - t * 1.2)) + (6 if int(t * 12) % 2 else 0)
+            if size > 2:
+                kit.heart(surface, (WINDOW_WIDTH // 2 - 60 + life * 60, 570), size, life < self.game.lives or lost)
+        left = self.game.lives
+        kit.text(surface, f"{left} {'life' if left == 1 else 'lives'} left. You carry on right here.", 22,
+                 kit.CREAM, (WINDOW_WIDTH // 2, 630), family="comic")
+
+    def _draw_keypad(self, surface):
+        kit.shade(surface, 170)
+        shake = int(self.pin_shake * 40 * (1 if int(self.time * 40) % 2 else -1))
+        card = pygame.Rect(300 + shake, 130, 680, 460)
+        kit.panel(surface, card, kit.CREAM, radius=22)
+        kit.title(surface, "CRACK THE KEYPAD", 54, (card.centerx, card.y + 56), kit.YELLOW)
+        kit.text(surface, "The technical interview you were promised.", 16, kit.PLUM, (card.centerx, card.y + 100),
+                 family="bubble")
+        for index, (clue, _digit) in enumerate(self.level.pin["clues"]):
+            kit.text(surface, f"Digit {index + 1}:  {clue}", 17, kit.INK, (card.x + 50, card.y + 150 + index * 38), "midleft")
+        for index in range(len(self.level.pin_code)):
+            box = pygame.Rect(card.centerx - 120 + index * 84, card.y + 280, 72, 84)
+            kit.panel(surface, box, kit.PLUM_DARK, radius=12, drop=4)
+            digit = self.pin_text[index] if index < len(self.pin_text) else ("_" if int(self.time * 2) % 2 else "")
+            kit.text(surface, digit, 46, kit.MINT, box.center, family="comic")
+        kit.text(surface, "Type the digits   /   Enter confirms   /   Esc cancels", 15, kit.PLUM,
+                 (card.centerx, card.bottom - 48))
+        kit.text(surface, "A wrong code raises the alert.", 14, kit.RED, (card.centerx, card.bottom - 24))
+
+    def _draw_debrief(self, surface):
+        summary = self.summary
+        kit.shade(surface, int(min(175, self.phase_time * 500)))
+        card = pygame.Rect(130, 50, 1020, 620)
+        kit.panel(surface, card, kit.CREAM, radius=24)
+        won = summary["won"]
+        left = card.x + 250
+        if won:
+            kit.title(surface, "ESCAPED!", 80, (card.centerx + 150, card.y + 62), kit.YELLOW)
+            shown = min(summary["stars"], int(self.phase_time / 0.35))
+            kit.stars(surface, shown, (card.centerx + 150, card.y + 136), 24, 10)
+            pose = kit.picture(f"crew/{self.thief.key}_pose", 400)
+            surface.blit(pose, pose.get_rect(midbottom=(left - 20, card.bottom - 40)))
+            guard = kit.picture(f"guard/dazed{int(self.time * 6) % 3}", 130)
+            surface.blit(guard, guard.get_rect(midbottom=(left + 150, card.bottom - 40)))
+            x = card.centerx + 150
+            name, comment = summary["grade"]
+            kit.text(surface, f"{summary['steps']} steps   /   A* par {summary['par']}", 22, kit.INK, (x, card.y + 186), family="comic")
+            kit.text(surface, f"ROUTE GRADE:  {name}", 24, kit.TEAL, (x, card.y + 218), family="comic")
+            kit.text(surface, comment, 16, kit.PLUM, (x, card.y + 244), family="bubble")
+            facts = [f"Lives left {summary['lives']} / {LIVES}", f"Spotted {summary['times_seen']}x"]
+            if summary["assisted"]:
+                facts.append("AI assisted: 1 star at most")
+            if self.rival is not None:
+                facts.append("Beat the rival AI!" if summary["beat_rival"] else "The rival AI got out first")
+            kit.text(surface, "   /   ".join(facts), 15, kit.INK, (x, card.y + 272))
+            table = rating.planner_table(self.level)
+            cells = "     ".join(f"{label}: {steps} steps, {explored} explored" for label, steps, explored in table)
+            kit.text(surface, "Same job, no guards:  " + cells, 12, kit.PLUM, (x, card.y + 296), bold=False)
+            y = card.y + 330
+            if self.unlocked:
+                gadget = GADGETS_BY_KEY[self.unlocked]
+                icon = kit.picture(f"props/{gadget.key}", 44)
+                surface.blit(icon, icon.get_rect(center=(x - 190, y + 6)))
+                kit.text(surface, f"UNLOCKED: {gadget.name.upper()}  -  {gadget.text}", 16, kit.TEAL, (x - 160, y + 6), "midleft")
+                y += 40
+            for key in self.new_trophies[:2]:
+                title, words = ACHIEVEMENT_NAMES[key]
+                icon = kit.picture("props/trophy", 30)
+                surface.blit(icon, icon.get_rect(center=(x - 190, y + 4)))
+                kit.text(surface, f"{title}:  {words}", 14, kit.INK, (x - 166, y + 4), "midleft")
+                y += 30
+            kit.text(surface, writing.WIN_LINES[self.thief.key][self.level.number % 3], 17, kit.PLUM,
+                     (left - 10, card.y + 150), family="bubble")
+        else:
+            words = "OUT OF ENERGY" if summary["status"] == rules.STATUS_EXHAUSTED else "BUSTED!"
+            kit.title(surface, words, 84, (card.centerx + 150, card.y + 76), kit.RED)
+            caught = kit.picture(f"crew/{self.thief.key}_caught", 300)
+            surface.blit(caught, caught.get_rect(midbottom=(left - 60, card.bottom - 40)))
+            guard = kit.picture("guard/laugh", 250)
+            surface.blit(guard, guard.get_rect(midbottom=(left + 130, card.bottom - 40)))
+            x = card.centerx + 150
+            kit.text(surface, writing.GAME_OVER_LINES[self.level.number % 3], 20, kit.INK, (x, card.y + 150), family="bubble")
+            note = pygame.Rect(x - 250, card.y + 190, 500, 150)
+            kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
+            kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 22), "midleft")
+            kit.paragraph(surface, self.rejection[1], 14, kit.INK, (note.x + 16, note.y + 40, note.width - 32, 100),
+                          line_gap=4, bold=False)
+            if self.app.progress.help_offered(self.level.number) and coach_available():
+                kit.text(surface, "Stuck? Our AI can show you the way. It was trained for this.", 16, kit.TEAL,
+                         (x, card.y + 372))
+            for key in self.new_trophies[:1]:
+                title, text = ACHIEVEMENT_NAMES[key]
+                kit.text(surface, f"Trophy: {title}  -  {text}", 14, kit.PLUM, (x, card.y + 400))
+        for index, button in enumerate(self.menu):
+            button.draw(surface, index == self.selected)

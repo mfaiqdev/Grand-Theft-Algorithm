@@ -73,9 +73,9 @@ layouts, menu mock-ups).
 | # | Job | New |
 |---|---|---|
 | 1 | Payday | moving, key, lock, loot, exit; guided tips |
-| 2 | Paper Trail | cameras; first gadget (Smoke) |
+| 2 | Paper Trail | cameras; first gadget (Smoke); the first power cut |
 | 3 | Red Tape | restricted zones and the alert meter; Mouse |
-| 4 | The Night Shift | three guards, A* chases and load-shedding; Jammer |
+| 4 | The Night Shift | three guards and A* chases; Jammer |
 | 5 | Cold Cash | keypad lock with DSA riddles; Drink |
 | 6 | The Exchange | the trained Security AI runs the building; Keycard |
 | 7 | Blackout | darkness; EMP |
@@ -94,8 +94,8 @@ layouts, menu mock-ups).
 * **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP.
   A new gadget packs itself if a pocket is free; otherwise the kit is exactly
   what was packed on the Toolkit screen.
-* **Power cuts** (jobs 4, 5, 6, 8 and the Daily Heist). At fixed ticks the
-  lights fail for 7 to 8 seconds, after a short flicker. The thief then sees
+* **Power cuts** (jobs 2, 4, 5, 6, 8 and the Daily Heist). At fixed ticks the
+  lights fail for 6 to 8 seconds, after a short flicker. The thief then sees
   only itself, the guards with about two tiles of floor around them, the
   cameras, and whatever the torch and camera beams fall on. `G` still draws
   the route. Only the picture changes: a test plays the same moves with and

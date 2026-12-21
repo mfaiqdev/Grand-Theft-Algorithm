@@ -372,10 +372,10 @@ class PowerCutTests(unittest.TestCase):
         finally:
             level.power_cut = saved
 
-    def test_tutorial_jobs_and_blackout_have_no_power_cut(self):
-        for number in (1, 2, 3, 7):
+    def test_which_jobs_have_power_cuts(self):
+        for number in (1, 3, 7):
             self.assertIsNone(LEVELS_BY_NUMBER[number].power_cut)
-        for number in (4, 5, 6, 8):
+        for number in (2, 4, 5, 6, 8):
             self.assertIsNotNone(LEVELS_BY_NUMBER[number].power_cut)
 
 

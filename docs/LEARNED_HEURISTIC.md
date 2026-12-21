@@ -111,6 +111,32 @@ result = run_search("Greedy", steps, graph)
 
 The weight (10 here) is only an example and has not been tuned.
 
+## Where the model is used in the game
+
+Two places, both opt-in and read-only. Nothing is retrained: the thief's and the
+Security AI's saved tables are untouched, and the model files are only loaded.
+
+| Where | How |
+|---|---|
+| Algorithm Race, **A\* Risk** button in the header | The A* racer becomes "A* + Risk" (`ai/risk_aware.py`). Every step costs `1 + 20 * risk`, with Manhattan distance still the heuristic. The risks are recalculated every 2 ticks and the route is planned again. The button only works when the setup has guards (not "No security") and the model files exist. Only A* can use costs: BFS counts steps and Greedy looks only at the distance left, so they are unchanged. |
+| Any mission screen, key **H** | Colours the map green to red by predicted tile risk (`gui/risk_overlay.py`). It loads the model in the background the first time. |
+
+The race panels show a **Spotted** row for every racer. With risk on, *Path cost*
+for A* is the risk-weighted cost, so it is larger than its path length.
+
+**Measured** (our own runs, scripted security, the real game with `game.step()`;
+vaults with seeds 0-199): plain A* escaped on 2 vaults and A* with risk on 6. It
+got further through the heist (key, door, loot, exit) on 20 vaults, less far on
+1 and the same on 179. It lasted 25.2 ticks on average against 22.0. It is not
+seen less often. With scripted security almost every classical racer is caught
+early, so the gain is real but modest. Seed 13 shows a clear difference (plain A*
+caught at tick 22, A* with risk escapes at tick 66). The weight 20 and the
+refresh of 2 ticks were chosen on the validation seeds (14-16 of every 20), not
+on the seeds above.
+
+Not done on purpose (they would need retraining): giving the risk to the learning
+thief's navigation, or to the guards or the Security AI's state.
+
 ## Notes
 
 * Ask for a new risk map after the game has moved on (the proposal: once per replan).

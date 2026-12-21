@@ -276,6 +276,8 @@ class Renderer:
         self.visual_angles = {}
         self.light_tones = {}       # 0 = calm colour, 1 = danger colour
         self.show_debug_tiles = False
+        self.show_risk = False      # H: colour the tiles by the learned risk
+        self.risk_overlay = None
         self.path_tiles = []        # a planned path to draw (list of tiles)
         self.explored_tiles = set() # tiles a search has expanded
         self.frontier_tiles = set() # tiles a search is waiting to expand
@@ -654,6 +656,7 @@ class Renderer:
         self._draw_lights(surface)              # the darkness, and the light in it
         surface.blit(self.wall_layer, (0, 0))
         self._draw_doors(surface)
+        self._draw_risk(surface)
         self._draw_trail(surface)
         self._draw_search(surface)
         self._draw_last_seen(surface)
@@ -953,6 +956,26 @@ class Renderer:
                                (corner[0], corner[1] - dy * 8)], 3)
         if self._detailed():
             draw_text(surface, "LAST SEEN", get_font(13, True), color, (cx, cy - 26), "midbottom",
+                      shadow=(0, 0, 0))
+
+    def toggle_risk(self):
+        """H: show or hide the learned risk of every tile (read-only)."""
+        self.show_risk = not self.show_risk
+        if self.show_risk and self.risk_overlay is None:
+            from gui.risk_overlay import RiskOverlay
+            self.risk_overlay = RiskOverlay(self.game)
+        return self.show_risk
+
+    def _draw_risk(self, surface):
+        if not self.show_risk or self.risk_overlay is None:
+            return
+        overlay = self.risk_overlay
+        overlay.update(surface.get_size(), lambda x, y: self._tile_rect(x, y))
+        overlay.draw(surface)
+        if self._detailed():
+            text = {"ready": "LEARNED RISK  (H to hide)", "loading": "LOADING RISK MODEL...",
+                    "unavailable": "RISK MODEL NOT AVAILABLE"}[overlay.status]
+            draw_text(surface, text, get_font(13, True), (255, 255, 255), (12, 10),
                       shadow=(0, 0, 0))
 
     def _draw_debug_tiles(self, surface):

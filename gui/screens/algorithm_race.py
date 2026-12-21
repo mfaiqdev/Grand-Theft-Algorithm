@@ -22,10 +22,11 @@ import pygame
 from ai import controllers
 from algorithms import astar, bfs, greedy
 from environment.game import EVENT_ESCAPED, STATUS_PLAYING, STATUS_WON
-from environment.mission import current_objective, objective_progress, SECURITY_LEARNING
+from environment.mission import current_objective, objective_progress, SECURITY_LEARNING, SECURITY_NONE
 from environment.route_preview import preview_route
 from environment.session import MissionRun
 from gui import fx, hud
+from gui.audio import audio
 from gui.panels import draw_sentinel, draw_trap_detector
 from gui.renderer import Renderer
 from gui.screens.base import MODE_RACE
@@ -61,6 +62,10 @@ class RacePanel:
         security = (controllers.create_security_controller(setup)
                     if setup.security == SECURITY_LEARNING else None)   # same for every racer
         self.run = MissionRun(setup, controllers.create_race_controller(name, setup), security)
+        bind = getattr(self.run.controller, "bind_game", None)
+        if bind is not None:                 # A* with the learned risk needs to read the game
+            bind(self.run.game)
+            self.title = title + " + Risk"
         self.renderer = Renderer(self.run.game)
         self.renderer.path_color = color
         self.watcher = hud.GameWatcher(self.run.game, volume=0.55, footsteps=False,
@@ -184,10 +189,11 @@ class RacePanel:
             ("Search time", elapsed),
             ("Loot", f"${game.thief.loot_value}" if started else DASH, COLORS["gold"]),
             ("Steps", game.tick if started else DASH),
+            ("Spotted", f"{self.run.recorder.times_spotted}x" if started else DASH),
             ("Outcome", OUTCOME_TEXT[game.status] if started else DASH,
              OUTCOME_COLORS[game.status]),
         ], line_height=19)
-        y = area.y + 7 * 19 + 6
+        y = area.y + 8 * 19 + 6
         hud.draw_objective_chain(surface, (area.x, y, area.width, 30), objective_progress(game),
                                  clock, compact=True)
         draw_text(surface, objective, get_font(13, True), self.color, (area.x, y + 36),
@@ -219,10 +225,17 @@ class AlgorithmRaceScreen(ModeScreen):
     def _make_buttons(self):
         can_race = any(p.run.controller is not None and not p.run.over for p in self.panels)
         self.buttons = self.header_buttons([
+            self.risk_button(),
             ("Preview Routes", "preview", not self.running),
             ("Stop" if self.running else "Start Race", "race", can_race),
             self.speed_button(),
         ])
+
+    def risk_button(self):
+        """Switch the learned risk model on for A*: only worth it when guards exist."""
+        guarded = self.setup.security != SECURITY_NONE
+        usable = guarded and controllers.risk_model_available() and not self.running
+        return ("A* Risk: " + ("On" if self.setup.risk_aware else "Off"), "risk", usable)
 
     def renderers(self):
         return [panel.renderer for panel in self.panels]
@@ -235,6 +248,10 @@ class AlgorithmRaceScreen(ModeScreen):
                 panel.renderer.frontier_tiles = set()
                 panel.preview_route()
                 panel.picture_is_old = True
+        elif action == "risk":
+            self.setup.risk_aware = not self.setup.risk_aware
+            audio.play("ui_toggle")
+            self.restart()                       # the A* racer is built again, with or without it
         elif action == "race":
             self.running = not self.running
             self._make_buttons()

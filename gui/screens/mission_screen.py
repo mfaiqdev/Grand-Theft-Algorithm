@@ -147,6 +147,10 @@ class ModeScreen(Screen):
             self.restart()
         elif key == pygame.K_g:
             self.toggle_glass_brain()
+        elif key == pygame.K_h:
+            for renderer in self.renderers():
+                renderer.toggle_risk()
+            audio.play("ui_toggle")
         elif key == pygame.K_F1:
             for renderer in self.renderers():
                 renderer.show_debug_tiles = not renderer.show_debug_tiles

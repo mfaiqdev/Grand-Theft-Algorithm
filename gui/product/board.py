@@ -226,9 +226,13 @@ def draw_guard(surface, feet, kind, time, walked=0.0, moving=False, flip=False, 
     if kind.key == "sleepy" and drowsy and not stunned and down <= 0.0:
         lean += math.sin(time * 3.2) * 7.0          # nodding off on his feet
     shiver = 0.0
-    if kind.key == "nervous" and not stunned:       # he shakes, standing or walking
-        shiver = 1.0 if kit.reduced else (3.0 if chasing else 2.0)
-        dx += shiver if int(time * (9 if kit.reduced else 22)) % 2 else -shiver
+    if kind.key == "nervous" and not stunned and not kit.reduced:
+        # A small tremble that comes and goes, as a frightened man's does: about a
+        # pixel either way in the game, a little more when he is chasing.  It does
+        # not grow with the size of the picture, so his card does not rattle.
+        wave = 0.5 + 0.5 * math.sin(time * 2.3)
+        shiver = (1.6 if chasing else 1.0) * (0.35 + 0.65 * wave)
+        dx += math.sin(time * 52.0) * shiver / scale
 
     plain = pose_picture(name, kind, flip, height)
     width, tall = plain.get_size()
@@ -274,17 +278,15 @@ def draw_guard(surface, feet, kind, time, walked=0.0, moving=False, flip=False, 
                   (2.5 + age * 4.0) * scale)
         _drop(surface, (feet[0] + behind * 12 * scale, box.top + (10 + ((time * 1.3) % 1.0) * 16) * scale), 3 * scale)
     elif kind.key == "nervous":
-        for drop in range(2):                                # sweat flies off him
-            fall = (time * 1.6 + drop * 0.5) % 1.0
-            _drop(surface, (box.centerx + (-15 if drop == 0 else 15) * scale, box.top + (12 + fall * 14) * scale),
-                  3 * scale)
-        beat = int(time * (5 if kit.reduced else 11)) % 2
-        for mark in (-1, 1):                                 # and the comic "he is shaking" marks: (( ))
-            for ring in range(2):
-                out = width / 2.0 + (3 + ring * 5 + beat * 2) * scale
-                arc = [(box.centerx + mark * out * math.cos(bend), box.centery + 8 * scale + tall * 0.3 * math.sin(bend))
-                       for bend in (-0.6 + ring * 0.15, -0.3, 0.0, 0.3, 0.6 - ring * 0.15)]
-                pygame.draw.lines(surface, kit.INK, False, arc, max(2, int(round(1.6 * scale))))
+        fall = (time * 0.9) % 1.0                            # one bead of sweat runs down his brow
+        _drop(surface, (box.centerx - side * 13 * scale, box.top + (12 + fall * 14) * scale), 2.5 * scale)
+        beat = 0 if kit.reduced else int(time * 3) % 2
+        steady = pose_picture("guard/walk0", kind, flip, height).get_width()     # do not jump with every step
+        for mark in (-1, 1):                                 # and a quiet comic "he is shaking" mark: ( )
+            out = steady / 2.0 + (4 + beat) * scale         # measured from his standing width, so they
+            arc = [(feet[0] + mark * out * math.cos(bend), box.centery + 8 * scale + tall * 0.22 * math.sin(bend))
+                   for bend in (-0.5, -0.25, 0.0, 0.25, 0.5)]
+            pygame.draw.lines(surface, kit.INK, False, arc, max(1, int(round(1.2 * scale))))
     elif kind.key == "veteran" and not kit.reduced and (time % 2.6) < 0.35:
         kit.star(surface, (box.centerx + side * 5 * scale, box.top + 30 * scale), 5 * scale, kit.WHITE)
 

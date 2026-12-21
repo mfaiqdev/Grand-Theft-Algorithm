@@ -23,7 +23,7 @@ from environment.game import (
     Game, ACTION_WAIT, ACTION_RIGHT, ACTION_DOWN, ACTION_UP, STATUS_WON, STATUS_CAUGHT, STATUS_PLAYING,
     ALERT_CALM, ALERT_ALARM, DOOR_LOCK_TICKS, DOOR_COOLDOWN_TICKS, EVENT_DOOR_UNLOCKED,
 )
-from environment.security import MODE_CHASE
+from environment.security import MODE_CHASE, MODE_PATROL
 from environment.vault import Vault
 from environment.vault_validator import find_problems
 from heist import rating
@@ -581,6 +581,116 @@ class GuardKindTests(unittest.TestCase):
                 self.assertIn(kind, GUARD_KINDS_BY_KEY)
                 used.add(kind)
         self.assertEqual(used, set(GUARD_KINDS_BY_KEY))         # every kind appears somewhere
+
+
+class GuardsGoHomeTests(unittest.TestCase):
+    """Guards that found nobody stop searching and go back to their rounds."""
+
+    def false_alarm(self, level, ticks=600):
+        """The thief stands hidden at the start; the alarm goes off for a spot on a guard's route."""
+        game = HeistGame(level, LAIBAH)
+        game.security.notice_range = 0                          # a guard walking past the start does not notice her
+        security_ai = load_security_controller() if level.learning_security else None
+        route = game.security.guards[0].route
+        game.alert_level, game.alert_timer, game.last_known_pos = ALERT_ALARM, 40, route[len(route) // 2]
+        trips = [0] * len(game.security.guards)
+        before = [guard.mode for guard in game.security.guards]
+        off_patrol_last = -1
+        for tick in range(ticks):
+            game.step(ACTION_WAIT, security_ai.choose_action(game) if security_ai else None)
+            self.assertFalse(game.seen_now)                     # nobody ever sees the thief in this test
+            now = [guard.mode for guard in game.security.guards]
+            for index, (old, new) in enumerate(zip(before, now)):
+                trips[index] += new == MODE_CHASE and old != MODE_CHASE
+            before = now
+            if any(mode != MODE_PATROL for mode in now):
+                off_patrol_last = tick
+        return game, trips, off_patrol_last
+
+    def test_a_checked_spot_is_not_checked_again_and_again(self):
+        # With the learning Security AI (jobs 6 and 8) the alarm is raised again every
+        # time it dies down, and guards used to be sent back to the same empty spot
+        # for as long as the job lasted (up to 67 trips by one guard in 800 ticks).
+        for level in LEVELS:
+            game, trips, off_patrol_last = self.false_alarm(level)
+            self.assertLessEqual(max(trips), 2, level.name)
+            self.assertLess(off_patrol_last, 300, level.name)   # then everybody is back on patrol for good
+            self.assertIsNone(game.last_known_pos, level.name)
+            if level.learning_security:                         # there the alarm never dies down by itself
+                self.assertGreaterEqual(game.sightings_cleared, 1, level.name)
+
+    def test_a_real_sighting_still_brings_the_guards(self):
+        game, _trips, _last = self.false_alarm(LEVELS_BY_NUMBER[6], ticks=400)
+        guard = game.security.guards[0]
+        game.grace = 99
+        game.security.notice_range = None
+        game.thief.x, game.thief.y = guard.x + guard.facing[0], guard.y + guard.facing[1]    # right in his beam
+        game.step(ACTION_WAIT)
+        self.assertTrue(game.seen_now)
+        self.assertEqual(guard.mode, MODE_CHASE)
+        self.assertEqual(game.last_known_pos, game.thief.position)
+
+    def chase_around(self, game, guard, stops):
+        """Send one guard from stop to stop (nobody is seen) and return how many tiles he walked."""
+        walked = 0
+        for stop in stops:
+            guard.send_to(stop)
+            for _tick in range(120):
+                here = guard.position
+                game.step(ACTION_WAIT)
+                walked += guard.position != here
+                if guard.position == stop:
+                    break
+        return walked
+
+    def test_a_guard_who_gives_up_goes_straight_home(self):
+        from environment.security import MODE_RETURN, MODE_PATROL, GUARD_CHASE_INTERVAL
+        level = LEVELS_BY_NUMBER[3]
+        game = HeistGame(level, LAIBAH)
+        game.security.kinds = ["regular"] * len(game.security.guards)
+        game.security.notice_range = 0
+        guard, other = game.security.guards[0], game.security.guards[1]
+        home = guard.position
+        far, back = other.route[0], guard.route[len(guard.route) // 2]
+        walked = self.chase_around(game, guard, [far, back, far, back, far])
+        self.assertEqual(len(guard.trail), walked)              # the original guard remembers every step...
+        for _tick in range(200):
+            game.step(ACTION_WAIT)
+            if guard.mode == MODE_RETURN:
+                break
+        self.assertEqual(guard.mode, MODE_RETURN)
+        way_home = astar.find_path(game.vault, guard.position, home)
+        self.assertEqual(guard.trail, list(reversed(way_home[1:])))     # ...and now walks the shortest way back
+        self.assertLess(len(guard.trail), walked // 2)
+        ticks = 0
+        while guard.mode != MODE_PATROL:
+            game.step(ACTION_WAIT)
+            ticks += 1
+            self.assertTrue(game.vault.is_walkable(*guard.position))
+            self.assertLess(ticks, 400)
+        self.assertLessEqual(ticks, (len(way_home) + 1) * GUARD_CHASE_INTERVAL)
+        self.assertEqual(guard.position, home)                  # back where he left his route
+
+    def test_with_no_way_round_he_keeps_his_trail_without_the_loops(self):
+        from unittest import mock
+        game = HeistGame(LEVELS_BY_NUMBER[3], LAIBAH)
+        guard = game.security.guards[0]
+        guard.x, guard.y = 9, 9
+        guard.trail = [(1, 1), (2, 1), (3, 1), (3, 2), (3, 1), (4, 1), (5, 1), (4, 1), (4, 2)]
+        with mock.patch("heist.game.astar.find_path", return_value=None):
+            game.security._straight_home(guard)
+        self.assertEqual(guard.trail, [(1, 1), (2, 1), (3, 1), (4, 1), (4, 2)])
+
+    def test_the_keycard_sends_guards_straight_home_too(self):
+        level = LEVELS_BY_NUMBER[3]
+        game = HeistGame(level, LAIBAH)
+        game.security.notice_range = 0
+        guard, other = game.security.guards[0], game.security.guards[1]
+        home = guard.position
+        walked = self.chase_around(game, guard, [other.route[0], guard.route[len(guard.route) // 2], other.route[0]])
+        game.security.call_off()
+        self.assertLess(len(guard.trail), walked)
+        self.assertEqual(guard.trail[0], home)
 
 
 class KeypadTests(unittest.TestCase):
@@ -1428,8 +1538,14 @@ class ScreenTests(unittest.TestCase):
 
         def places(kind):
             return {draw_guard(canvas, (150, 200), GUARD_KINDS_BY_KEY[kind], frame / 60.0).x for frame in range(30)}
-        self.assertEqual(len(places("nervous")), 2)                     # left, right, left, right
-        self.assertGreaterEqual(max(places("nervous")) - min(places("nervous")), 4)
+        self.assertGreater(len(places("nervous")), 1)                   # he trembles...
+        self.assertLessEqual(max(places("nervous")) - min(places("nervous")), 2)       # ...by a pixel, not a rattle
+
+        def card_places(chasing):                                       # on his card he is drawn 2.5 times bigger
+            return {draw_guard(canvas, (150, 250), GUARD_KINDS_BY_KEY["nervous"], frame / 60.0, height=150,
+                               chasing=chasing).x for frame in range(240)}
+        self.assertLessEqual(max(card_places(False)) - min(card_places(False)), 2)     # and trembles no harder
+        self.assertLessEqual(max(card_places(True)) - min(card_places(True)), 4)
         for kind in ("regular", "heavy", "slim", "veteran"):
             self.assertEqual(len(places(kind)), 1, kind)
 

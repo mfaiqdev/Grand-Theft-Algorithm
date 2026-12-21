@@ -28,6 +28,9 @@ the reward numbers are all the original code.  It adds:
                       press V to come out of the other
     guard kinds       heavy guards are slower, slim ones faster, one naps, one
                       calls everybody, one sees further (numbers in crew.py)
+    searching         a guard that walked to a sighting and found nobody has
+                      checked it: nobody is sent to that spot again, and he
+                      takes the shortest way (A*) back to his route
 
 HeistSecurity is the original SecuritySystem with two extra questions asked
 before a guard or camera is updated: "is this one switched off right now?" and
@@ -43,6 +46,7 @@ WHAT A CAPTURE KEEPS AND WHAT IT RESETS
 
 import random
 
+from algorithms import astar
 from environment.game import (
     Game, STATUS_CAUGHT, STATUS_PLAYING, ALERT_CALM, ALERT_SUSPICIOUS, ALERT_ALARM,
     ALARM_HOLD_TICKS, SUSPICIOUS_HOLD_TICKS, REWARD_CAUGHT, EVENT_CAUGHT,
@@ -100,6 +104,7 @@ class HeistSecurity(SecuritySystem):
 
     def __init__(self, vault, enabled=True):
         super().__init__(vault, enabled)
+        self._vault = vault
         self.stun = [0] * len(self.guards)      # ticks each guard is still out
         self.jam = 0                            # ticks the cameras are still off
         self.smoke = None                       # [centre, radius, ticks left]
@@ -107,6 +112,7 @@ class HeistSecurity(SecuritySystem):
         self.kinds = ["regular"] * len(self.guards)     # the sort of guard on each route
         self.clock = 0                          # ticks this security system has run
         self.calls = []                         # where a nervous guard just radioed for backup
+        self.searched = []                      # spots a guard went to, looked at and gave up on this tick
         self._alert = 0
 
     def kind(self, index):
@@ -144,7 +150,7 @@ class HeistSecurity(SecuritySystem):
     def _noticed_by(self, guard, thief_pos, kind=None):
         limit = self.notice_range
         if kind is not None and kind.sight is not None and kind.sight < GUARD_VIEW_RANGE:
-            limit = min(limit or kind.sight, kind.sight)        # the short-sighted runner
+            limit = kind.sight if limit is None else min(limit, kind.sight)     # the short-sighted runner
         if limit is None:
             return True
         return manhattan_distance(guard.position, thief_pos) <= limit
@@ -163,6 +169,7 @@ class HeistSecurity(SecuritySystem):
         seen_by_guard = False
         self.clock += 1
         self._alert = alert_level
+        heading_for = [guard.target if guard.mode == MODE_CHASE else None for guard in self.guards]
         for index, guard in enumerate(self.guards):
             if self.stun[index] > 0 or self.is_napping(index):
                 guard.visible_tiles = set()
@@ -195,6 +202,17 @@ class HeistSecurity(SecuritySystem):
                 if called:
                     self.calls.append(guard.position)
             seen_by_guard = seen_by_guard or saw
+        # A guard that walked to a sighting, looked around and gave up has checked that
+        # spot.  Nobody is sent to look at the same empty spot again (HeistGame.step
+        # then forgets the sighting), so the guards go back to their rounds until
+        # somebody really sees the thief.
+        self.searched = []
+        for spot, guard in zip(heading_for, self.guards):
+            if spot is not None and guard.mode == MODE_RETURN:      # he has just given up
+                self.searched.append(spot)
+                self._straight_home(guard)
+        if last_known_pos in self.searched and not (seen_by_guard or seen_by_camera):
+            last_known_pos = None
         self._make_sure_someone_responds(alert_level, last_known_pos)
         self._count_down(vault)
         return seen_by_camera, seen_by_guard
@@ -229,12 +247,43 @@ class HeistSecurity(SecuritySystem):
         self.stun[index] = max(self.stun[index], ticks)
         self.guards[index].visible_tiles = set()
 
+    def _straight_home(self, guard):
+        """
+        A guard that gives up goes straight back to his route.
+
+        The original guard walks back along every tile he stepped on while he
+        chased (guard.trail, a stack).  After a long chase that is 90 tiles of
+        loops and dead ends, walked backwards for half a minute: it looks as if
+        he is still searching.  The trail is replaced here by the shortest way
+        to the tile where he left his route, found with the project's A*.  The
+        original Guard then walks it exactly as before, one pop at a time.
+        If a door has been locked in between and there is no way round, the old
+        trail is kept, only without its loops.
+        """
+        trail = guard.trail
+        if len(trail) < 2:
+            return
+        path = astar.find_path(self._vault, guard.position, trail[0])
+        if path is not None and len(path) - 1 <= len(trail):
+            guard.trail = list(reversed(path[1:]))
+            return
+        direct = []                             # the same trail with every loop cut out
+        for tile in trail:
+            if tile in direct:
+                del direct[direct.index(tile) + 1:]
+            else:
+                direct.append(tile)
+        if guard.position in direct:
+            del direct[direct.index(guard.position):]
+        guard.trail = direct
+
     def call_off(self):
         """Every chasing guard gives up and walks back to its route."""
         for guard in self.guards:
             if guard.mode == MODE_CHASE:
                 guard.mode = MODE_RETURN
                 guard.target = None
+                self._straight_home(guard)
 
     def lure(self, tile, reach):
         """Awake guards within 'reach' tiles walk to 'tile' (with their usual A*)."""
@@ -282,6 +331,7 @@ class HeistGame(Game):
         self.pin_fails = 0
         self.pin_opened = False
         self.times_seen = 0
+        self.sightings_cleared = 0          # sightings the guards checked and found empty
         self.code = "".join(str(self._code_rng.randint(0, 9)) for _digit in range(CODE_DIGITS))
         self.puzzle_door = None             # the red lock that is waiting for its code
         self.code_revealed = False          # the UV torch shows the answers
@@ -344,6 +394,9 @@ class HeistGame(Game):
         if security_action is None and self._lockdown_now():
             security_action = SECURITY_LOCK_DOOR
         result = super().step(action, security_action)
+        if self.last_known_pos is not None and not self.seen_now and self.last_known_pos in self.security.searched:
+            self.last_known_pos = None          # checked and empty: that sighting is used up
+            self.sightings_cleared += 1
         if self.lights_out() != dark_before:
             event = EVENT_POWER_BACK if dark_before else EVENT_POWER_OUT
             self.events.append(event)

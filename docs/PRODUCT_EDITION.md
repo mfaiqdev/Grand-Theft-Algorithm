@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 541 tests: the 439 that existed and
-102 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 546 tests: the 439 that existed and
+107 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
@@ -314,14 +314,43 @@ Guards screen, so the card shows what the game shows):
 | Guard | What you see |
 |---|---|
 | Neend Nawab (sleepy) | nods on his feet for two seconds, then lies down on his back and sleeps with Z's rising; gets up when the nap ends |
-| Ghabra Gaya (nervous) | shivers the whole time, with shake marks and sweat; harder in a chase |
+| Ghabra Gaya (nervous) | a small tremble that comes and goes (about one pixel), a shake mark each side and a bead of sweat; a little more in a chase |
 | Bhari Bhai (heavy) | waddles from foot to foot with slow steps; puffs and sweats in a chase |
 | Tez Raftaar (slim) | leans into the run and kicks up dust; speed lines in a chase |
 | Ustad Jee (veteran) | walks level, no bounce; his badge glints |
 
 The walk drawing is picked from the distance walked, so feet keep time with
-the floor and a slower guard takes slower steps. "Reduced effects" softens the
-shiver and drops the glint and the speed lines.
+the floor and a slower guard takes slower steps. "Reduced effects" stops the
+tremble and drops the glint and the speed lines.
+
+**Guards that found nobody go back to their rounds.** Two things made a guard
+look as if he never stopped searching. Both are fixed in `HeistSecurity`
+(`heist/game.py`); the original `Guard` and `SecuritySystem` are unchanged.
+
+1. *The same empty spot was checked again and again.* While the alarm is on,
+   the original rules send a patrolling guard to the last sighting whenever
+   nobody is on the way. On jobs 6 and 8 the learning Security AI raises the
+   alarm again each time it dies down, so the sighting never expired: with the
+   thief hidden and never seen, guards were still walking to the same spot
+   after 800 ticks (one guard made 67 trips). Now, when a guard has walked to
+   a sighting, looked and given up, that sighting is used up
+   (`last_known_pos` is cleared) and nobody is sent there again until the
+   thief is really seen. Same test after the change: one trip each, everybody
+   back on patrol within 211 ticks on every job.
+2. *The walk home retraced the whole chase.* The original guard returns along
+   every tile he stepped on while chasing. After a long chase that was up to
+   96 tiles of loops, walked backwards for up to 288 ticks (36 seconds) with a
+   "?" over his head. A guard who gives up now takes the shortest way back to
+   the tile where he left his route, found with the project's A*
+   (`_straight_home`); the original guard then walks it as before. In long
+   random plays of every job the longest a guard stayed off patrol with the
+   thief unseen fell from 288 ticks to 141, and that case is one walk there
+   and one walk back by the heavy guard.
+
+The trained thief still finishes all 24 job and thief combinations, losing the
+same 21 lives in total as before. The alarm banner on jobs 6 and 8 can still
+come back on by itself: that is the Security AI's own RAISE ALERT action and
+is left as it is; the guards no longer act on it without a sighting.
 
 | Guard | What is different |
 |---|---|

@@ -17,7 +17,7 @@ FAILS_BEFORE_HELP = 2       # after this many failed tries the coach offers a ha
 ACHIEVEMENTS = [
     ("hello_world", "Hello, World", "Finish your first job."),
     ("o1_escape", "O(1) Escape", "Finish a job without being seen once."),
-    ("a_star", "A* Student", "Finish a job at or under the A* par."),
+    ("a_star", "A* Student", "Finish a job in no more steps than the shortest route."),
     ("greedy", "Greedy Algorithm", "Escape carrying every piece of loot."),
     ("no_dependencies", "No Dependencies", "Finish a job without a gadget or a signature move."),
     ("ctrl_z", "Ctrl+Z", "Escape on your last life."),
@@ -65,6 +65,12 @@ class Progress:
             return
         if not isinstance(data, dict):
             return
+        try:
+            self._read(data)
+        except (ValueError, TypeError, AttributeError):
+            self.reset(save=False)              # valid JSON with nonsense inside: start again
+
+    def _read(self, data):
         if data.get("thief") in CREW_BY_KEY:
             self.thief = data["thief"]
         for number, entry in dict(data.get("jobs") or {}).items():
@@ -76,7 +82,10 @@ class Progress:
         self.fails = {int(n): int(v) for n, v in dict(data.get("fails") or {}).items()
                       if str(n).isdigit()}
         self.gadgets = [g for g in data.get("gadgets") or [] if g in GADGETS_BY_KEY]
-        self.kit = [g for g in data.get("kit") or [] if g in self.gadgets]
+        if "kit" in data:
+            self.kit = [g for g in data.get("kit") or [] if g in self.gadgets]
+        else:
+            self.kit = self.gadgets[:CREW_BY_KEY[self.thief].gadget_slots]
         known = {key for key, _name, _text in ACHIEVEMENTS}
         self.achievements = [a for a in data.get("achievements") or [] if a in known]
         self.tips_seen = [str(t) for t in data.get("tips_seen") or []]
@@ -120,14 +129,10 @@ class Progress:
         return self.fails.get(number, 0) >= FAILS_BEFORE_HELP
 
     def packed_kit(self, thief):
-        """The gadgets that go on the job: the saved kit, cut to this thief's pockets."""
-        kit = [g for g in self.kit if g in self.gadgets]
-        for gadget in self.gadgets:                 # fill empty pockets automatically
-            if len(kit) >= thief.gadget_slots:
-                break
-            if gadget not in kit:
-                kit.append(gadget)
-        return kit[:thief.gadget_slots]
+        """The gadgets that go on the job: exactly the ones packed on the Toolkit
+        screen, cut to this thief's pockets.  (A new gadget packs itself when
+        there is a free pocket, see record_clear.)"""
+        return [g for g in self.kit if g in self.gadgets][:thief.gadget_slots]
 
     # -- changes --------------------------------------------------------------
     def choose_thief(self, key):
@@ -140,8 +145,10 @@ class Progress:
             return
         if key in self.kit:
             self.kit.remove(key)
-        elif len(self.kit) < slots:
-            self.kit.append(key)
+        else:
+            self.kit = self.kit[:slots]             # after a change to a thief with fewer pockets
+            if len(self.kit) < slots:
+                self.kit.append(key)
         self.save()
 
     def record_fail(self, number):
@@ -159,6 +166,8 @@ class Progress:
         unlocked = LEVELS_BY_NUMBER[number].unlocks
         if unlocked and unlocked not in self.gadgets:
             self.gadgets.append(unlocked)
+            if len(self.kit) < CREW_BY_KEY[self.thief].gadget_slots:
+                self.kit.append(unlocked)           # a free pocket: pack it straight away
         else:
             unlocked = None
         self.save()
@@ -171,11 +180,6 @@ class Progress:
             self.achievements.extend(new)
             self.save()
         return new
-
-    def mark_tip(self, key):
-        if key not in self.tips_seen:
-            self.tips_seen.append(key)
-            self.save()
 
 
 def earned_achievements(progress, summary):

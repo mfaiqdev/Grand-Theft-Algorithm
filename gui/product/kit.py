@@ -35,6 +35,8 @@ WHITE = (255, 255, 255)
 GREY = (150, 140, 150)
 
 _cache = {}
+_texts = {}                 # rendered lines of text; emptied when it grows past TEXT_LIMIT
+TEXT_LIMIT = 1500           # countdowns and counters make new lines all the time
 
 
 def remember(key, build):
@@ -45,6 +47,7 @@ def remember(key, build):
 
 def clear_cache():
     _cache.clear()
+    _texts.clear()
 
 
 # -- pictures -------------------------------------------------------------------
@@ -102,7 +105,12 @@ def text(surface, words, size, colour, position, anchor="center", family="ui",
                         image.blit(edge, (pad + dx, pad + dy))
         image.blit(body, (pad, pad))
         return image
-    image = remember(("text", words, size, colour, family, outline, shadow, bold), build)
+    key = (words, size, colour, family, outline, shadow, bold)
+    if key not in _texts:
+        if len(_texts) >= TEXT_LIMIT:
+            _texts.clear()
+        _texts[key] = build()
+    image = _texts[key]
     rect = image.get_rect(**{anchor: position})
     if surface is not None:
         surface.blit(image, rect)

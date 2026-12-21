@@ -9,8 +9,9 @@ Nothing is scripted and no route is stored.
 The agent was trained before lives and signature moves existed, so the coach
 adds exactly one rule of its own, and says so on screen: when a guard is close
 enough to be hit, it presses the signature-move button.  Guards that are out
-cold are left out of the state the agent sees, because for those few seconds
-they really are harmless.
+cold are shown to the agent as standing far away, because for those few
+seconds they really are harmless (they keep their place in the list, so the
+agent still matches every other guard to its patrol route).
 
 explain() returns what the agent just decided, for the optional "AI notes"
 panel: the state key, the Q-value of each goal it could choose, the goal it
@@ -25,6 +26,7 @@ from environment.security import MODE_CHASE, manhattan_distance
 STATE_LABELS = ("has key", "key used", "has loot", "energy band", "alert", "guard distance")
 STUN_MARGIN = 3             # a guard this close to waking up counts as awake again
 PANIC_DISTANCE = 3          # use the move when an awake guard is this close...
+FAR_AWAY = -99              # where a guard that is out cold is "moved" for the agent
 
 
 def coach_available():
@@ -44,8 +46,8 @@ class Coach:
     def _state_for_agent(self):
         state = self.game.get_state()
         stun = self.game.security.stun
-        state["guards"] = [guard for index, guard in enumerate(state["guards"])
-                           if stun[index] <= STUN_MARGIN]
+        state["guards"] = [guard if stun[index] <= STUN_MARGIN else dict(guard, x=FAR_AWAY, y=FAR_AWAY)
+                           for index, guard in enumerate(state["guards"])]
         return state
 
     def _should_use_move(self):

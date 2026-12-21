@@ -16,6 +16,9 @@ Intelligence* project.
 * "Need a hand?": the trained Thief AI plays the job and you can take over
 * par scores worked out by the project's own A*
 * a Daily Heist from the seeded generator
+* a career board, 24 challenge medals, and Reset Progress in Settings
+* one look for every screen, the AI & DSA Lab included, with a side-by-side
+  Search Comparison of BFS, DFS, Greedy and A*
 
 The original screens are under **AI & DSA Lab** on the home screen. The game
 rules, searches and agents were not edited; the campaign lives in `heist/` and

@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 512 tests: the 439 that existed and
-73 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 523 tests: the 439 that existed and
+84 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
@@ -221,3 +221,72 @@ point, stop it and run it again.
   chance; at full speed it finishes in about 13 seconds.
 * The Daily Heist gives no stars and no unlocks.
 * The older Lab screens keep their dark "Midnight Heist" look.
+
+## 7. Next-generation polish (branch `feature/next-generation-game-polish`)
+
+**References studied.** The second ZIP is a complete alternative build of this
+game (the "Chit Heist edition": `campaign/world.py`, `campaign/ui.py`, ten
+jobs). Its `environment/`, `algorithms/`, `ai/` and `ml/` folders are
+byte-for-byte the same as ours, and its art is the pack already in use. The
+video is the same recording that was studied before. Ideas taken from it:
+the Search Comparison of all four searches, the key-plus-code lock, the kit
+screen, and keeping the Lab one click from the home screen.
+
+**One look for the whole game.**
+
+* `gui/theme.py` holds one palette (plum, cream, yellow, mint, peach floor,
+  teal and pink walls). The Lab screens and the campaign both draw with it.
+* The Lab's buttons, panels and backdrop (`gui/widgets.py`) are the comic
+  ones: paper buttons with an ink outline, plum panels, the sunburst.
+  Headings use Bangers everywhere.
+* The Lab's vault views (Human vs AI, AI vs AI, the four race panels, the
+  setup preview) are drawn by the campaign board through
+  `gui/product/labview.py`. `ComicRenderer` subclasses the original
+  `Renderer` and replaces one method, `draw_view`; controls, GlassBrain, the
+  risk map and the race logic are inherited unchanged.
+* The old main menu is replaced, inside the game, by the **AI & DSA Lab** hub
+  (`gui/product/lab.py`), and the old settings screen by a new one.
+* Still in the older layout, recoloured: the Lab's side panels (Sentinel,
+  GlassBrain, Trap Detector text panels) and its key-help screen.
+
+**Reset Progress** (Settings). A dialog says what is erased and what is kept;
+the RESET button stays locked until the word RESET is typed, and Cancel is
+the default. It calls `Progress.reset()`, which rewrites `save_game.json` at
+once, and sets the intro to play again. Volumes and the other settings are in
+a different file and are not touched. Restarting one job is a different
+button, in the pause menu.
+
+**Career board.** Jobs cleared, stars, medals, trophies, heists attempted,
+escapes, lives lost, jobs lost, loot carried out and its value, gadgets and
+signature moves used, times spotted, wrong codes, average job time, favourite
+thief, a row per job (stars, best steps against the shortest route, medals)
+and a card per thief. Every number is counted by `Progress.record_run` when a
+job ends; nothing is estimated. Runs before this version are not included.
+
+**Challenges.** Three per job (24 medals): no lives lost, never spotted, all
+loot, no gadgets, at most 1.3 times the shortest route, no wrong code. Shown
+on the briefing, the debrief, the job cards and the career board. A coached
+run earns none. A thirteenth trophy rewards all 24.
+
+**Search Comparison** (Lab). BFS, DFS, Greedy and A* search the same campaign
+job from the start to the key through GlassBrain, in step, with their real
+expansion counts and paths. A test compares each panel with the search run
+directly.
+
+**Settings.** Master, music and effects volume, mute, screen shake,
+fullscreen, and reduced effects (no flashes, no pre-cut flicker, no pulsing
+beams). All are saved at once and applied at start-up.
+
+**Considered and deferred.**
+
+| Idea | Why not now |
+|---|---|
+| Jobs 9 and 10 (the two unused layouts) | Each needs placing, balancing and a coach check; better done with human play-testing |
+| Different main objectives (data theft, rescue, no-alarm jobs) | The coach and the rival follow the original win rule; a new rule needs changes they understand |
+| Guards talking to each other, adaptive patrols | Would change `environment/security.py`, which is kept untouched |
+| Random guard routes on replay | Breaks the fixed, tested solvability of the hand-built jobs |
+| Outfits and cosmetic unlocks | Needs new art |
+| Key remapping, resolution list | The window already scales; remapping touches every screen's input code |
+| Player route against the AI route on one map | Needs a recorded-route format; the debrief already compares steps with A*, BFS and Greedy |
+| Rebuilding the Lab's side panels in the comic layout | They are recoloured and readable; a rebuild risks the demonstrations for little gain |
+| Retraining either agent | Not needed: the coach clears all eight jobs with the saved Q-table |

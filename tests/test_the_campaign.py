@@ -643,7 +643,163 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(progress.award(earned), [])
         lost = dict(summary, won=False, lives=0)
         self.assertEqual(earned_achievements(progress, lost), ["stack_overflow"])
-        self.assertEqual(len(ACHIEVEMENTS), 12)
+        self.assertEqual(len(ACHIEVEMENTS), 13)
+
+
+class ChallengeAndCareerTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.folder.name, "save.json")
+        self.summary = {"won": True, "assisted": False, "captures": 0, "times_seen": 2, "loot_left": 0,
+                        "gadgets_used": 1, "moves_used": 2, "steps": 90, "par": 75, "pin_fails": 0,
+                        "ticks": 400, "loot_count": 2, "loot_value": 350, "lives": 3}
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_medals_are_judged_from_the_run(self):
+        from heist import challenges
+        self.assertEqual(challenges.earned(1, self.summary), ["clean", "greedy", "swift"])
+        self.assertEqual(challenges.earned(1, dict(self.summary, captures=1, steps=200)), ["greedy"])
+        self.assertEqual(challenges.earned(2, self.summary), ["clean"])            # seen twice, used a gadget
+        self.assertEqual(challenges.earned(1, dict(self.summary, assisted=True)), [])
+        self.assertEqual(challenges.earned(1, dict(self.summary, won=False)), [])
+        self.assertEqual(challenges.TOTAL_MEDALS, 24)
+        self.assertEqual(sorted(challenges.JOB_CHALLENGES), [level.number for level in LEVELS])
+
+    def test_medals_are_saved_once(self):
+        progress = Progress(self.path)
+        self.assertEqual(progress.record_medals(1, ["clean", "greedy"]), ["clean", "greedy"])
+        self.assertEqual(progress.record_medals(1, ["clean", "swift"]), ["swift"])
+        self.assertEqual(progress.record_medals(0, ["clean"]), [])                  # the Daily Heist has none
+        self.assertEqual(Progress(self.path).medal_count(), 3)
+
+    def test_career_totals_come_from_recorded_runs(self):
+        progress = Progress(self.path)
+        self.assertEqual(progress.stats["runs"], 0)
+        self.assertIsNone(progress.favourite_thief())
+        progress.record_run(self.summary, "sarah")
+        progress.record_run(dict(self.summary, won=False, captures=3, loot_count=0, loot_value=0), "sarah")
+        progress.record_run(self.summary, "faiq")
+        again = Progress(self.path)
+        self.assertEqual((again.stats["runs"], again.stats["escapes"], again.stats["game_overs"]), (3, 2, 1))
+        self.assertEqual((again.stats["captures"], again.stats["loot"], again.stats["loot_value"]), (3, 4, 700))
+        self.assertEqual(again.stats["gadgets"], 3)
+        self.assertEqual(again.thief_runs["sarah"], [2, 1])
+        self.assertEqual(again.favourite_thief(), "sarah")
+        self.assertGreater(again.completion(), -0.001)
+
+
+class ResetProgressTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.folder.name, "save.json")
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def played(self):
+        progress = Progress(self.path)
+        progress.choose_thief("faiq")
+        for number in (1, 2, 3):
+            progress.record_clear(number, 3, 80)
+        progress.record_fail(4)
+        progress.award(["hello_world", "a_star"])
+        progress.record_medals(1, ["clean"])
+        progress.record_run({"won": True, "assisted": False, "captures": 1, "times_seen": 0, "loot_left": 0,
+                             "gadgets_used": 1, "moves_used": 0, "steps": 80, "par": 75, "pin_fails": 0,
+                             "ticks": 300, "loot_count": 1, "loot_value": 100}, "faiq")
+        return progress
+
+    def assert_first_day(self, progress):
+        self.assertEqual(progress.thief, "laibah")
+        self.assertEqual((progress.cleared_count(), progress.total_stars(), progress.medal_count()), (0, 0, 0))
+        self.assertEqual((progress.gadgets, progress.kit, progress.achievements, progress.fails), ([], [], [], {}))
+        self.assertTrue(all(value == 0 for value in progress.stats.values()))
+        self.assertTrue(progress.is_unlocked(1))
+        self.assertFalse(progress.is_unlocked(2))
+        self.assertEqual(progress.next_job(), 1)
+
+    def test_reset_clears_everything_and_the_file(self):
+        progress = self.played()
+        self.assertEqual(progress.cleared_count(), 3)
+        progress.reset()
+        self.assert_first_day(progress)
+        self.assert_first_day(Progress(self.path))              # a restart does not bring it back
+
+    def test_reset_with_no_file_and_with_a_damaged_file(self):
+        progress = Progress(self.path)                           # no file yet
+        progress.reset()
+        self.assertTrue(os.path.exists(self.path))
+        self.assert_first_day(Progress(self.path))
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("{{{ not a save file")
+        progress = Progress(self.path)
+        progress.reset()
+        self.assert_first_day(Progress(self.path))
+
+    def test_the_dialog_needs_the_word_and_keeps_the_settings(self):
+        import pygame
+        from gui.app import App
+        from gui.settings import Settings
+        from gui.product.career import SettingsScreen
+        from gui.product import screens
+        pygame.init()
+        window = pygame.display.set_mode((1280, 720))
+        settings_path = os.path.join(self.folder.name, "settings.json")
+        settings = Settings(settings_path)
+        settings.set("music_volume", 0.35)
+        settings.set("story_seen", True)
+        app = App(window, settings)
+        app.start_product(self.played())
+
+        def press(key, text=""):
+            app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=key, unicode=text, mod=0))
+
+        app.show_settings()
+        screen = app.screen
+        self.assertIsInstance(screen, SettingsScreen)
+        screen.choose("ask_reset")
+        self.assertTrue(screen.confirming)
+        app.draw()
+        press(pygame.K_RETURN)                                  # Enter on the default button = Cancel
+        self.assertFalse(screen.confirming)
+        self.assertEqual(app.progress.cleared_count(), 3)
+        screen.choose("ask_reset")
+        press(pygame.K_RIGHT)
+        press(pygame.K_RETURN)                                  # RESET is still locked: nothing happens
+        self.assertEqual(app.progress.cleared_count(), 3)
+        for letter in "rese":
+            press(getattr(pygame, "K_" + letter), letter)
+        self.assertFalse(screen.dialog[1].enabled)
+        press(pygame.K_t, "t")
+        self.assertTrue(screen.dialog[1].enabled)
+        screen.dialog_choice = 1
+        press(pygame.K_RETURN)
+        self.assertFalse(screen.confirming)
+        self.assert_first_day(app.progress)
+        self.assert_first_day(Progress(self.path))
+        self.assertEqual(Settings(settings_path).get("music_volume"), 0.35)     # preferences are kept
+        self.assertFalse(Settings(settings_path).get("story_seen"))             # the intro plays again
+        screen.choose("back")
+        self.assertIsInstance(app.screen, screens.HomeScreen)
+        self.assertEqual(app.screen.buttons[0].label, "START YOUR CAREER")
+
+    def test_restarting_a_job_is_not_a_reset(self):
+        import pygame
+        from gui.app import App
+        from gui.settings import Settings
+        pygame.init()
+        window = pygame.display.set_mode((1280, 720))
+        app = App(window, Settings(os.path.join(self.folder.name, "settings.json")))
+        app.start_product(self.played())
+        app.play_job(2)
+        app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, unicode="", mod=0))
+        app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p, unicode="", mod=0))
+        app.screen._menu_action("retry")
+        self.assertEqual(app.screen.level.number, 2)
+        self.assertEqual(app.screen.game.tick, 0)
+        self.assertEqual((app.progress.cleared_count(), app.progress.total_stars()), (3, 9))
 
 
 class ScreenTests(unittest.TestCase):
@@ -701,13 +857,18 @@ class ScreenTests(unittest.TestCase):
         self.assertIsInstance(self.app.screen, screens.HomeScreen)
         self.assertTrue(self.app.settings.get("story_seen"))
 
-    def test_lab_menu_leads_back_home(self):
+    def test_lab_hub_leads_everywhere_and_back_home(self):
         from gui.product import screens
-        from gui.screens.main_menu import MainMenuScreen
-        self.app.show_main_menu()
-        self.assertIsInstance(self.app.screen, MainMenuScreen)
-        self.app.screen.choose("quit")
-        self.assertIsInstance(self.app.screen, screens.HomeScreen)
+        from gui.product.lab import LabScreen, CompareScreen, ROOMS
+        from gui.screens.setup import SetupScreen
+        from gui.screens.help import HelpScreen
+        wanted = {"compare": CompareScreen, "help": HelpScreen, "back": screens.HomeScreen}
+        for _label, action, _words in ROOMS:
+            self.app.show_main_menu()
+            self.assertIsInstance(self.app.screen, LabScreen)       # not the old menu
+            self.app.screen.choose(action)
+            self.assertIsInstance(self.app.screen, wanted.get(action, SetupScreen), action)
+            self.frames(3)
         self.assertTrue(self.app.running)
 
     def test_locked_job_cannot_be_opened_from_the_jobs_screen(self):
@@ -754,6 +915,11 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(screen.summary["stars"], 1)            # assisted
         self.assertTrue(self.app.progress.is_unlocked(2))
         self.assertIn("pair_programming", self.app.progress.achievements)
+        stats = self.app.progress.stats                         # the career board counts this run
+        self.assertEqual((stats["runs"], stats["escapes"], stats["coach_runs"]), (1, 1, 1))
+        self.assertEqual(stats["steps"], screen.summary["steps"])
+        self.assertEqual(self.app.progress.thief_runs["laibah"], [1, 1])
+        self.assertEqual(self.app.progress.medal_count(), 0)    # no medals for a coached run
 
     def test_keypad_on_screen(self):
         self.app.play_job(5)
@@ -848,6 +1014,82 @@ class ScreenTests(unittest.TestCase):
         self.assertGreater(screen.brain.path_cost, plain)           # the safe way costs more than the short one
         self.assertLess(screen.brain.path_cost, plain + RISK_WEIGHT * (len(screen.brain.path) - 2))
         self.frames(4)
+
+    def test_settings_work_and_persist(self):
+        from gui.product import kit
+        from gui.product.career import SettingsScreen, SLIDERS, SWITCHES
+        from gui.settings import Settings
+        self.app.show_settings()
+        screen = self.app.screen
+        self.assertIsInstance(screen, SettingsScreen)
+        self.frames(3)
+        screen.change(1, value=0.2)                             # music
+        screen.change(0, amount=-0.05)                          # master
+        reduced = len(SLIDERS) + [key for _label, key in SWITCHES].index("reduced_effects")
+        try:
+            screen.change(reduced)
+            self.assertTrue(kit.reduced)
+            saved = Settings(self.app.settings.path)
+            self.assertEqual((saved.get("music_volume"), saved.get("master_volume")), (0.2, 0.75))
+            self.assertTrue(saved.get("reduced_effects"))
+            self.app.play_job(2)
+            self.key(self.pygame.K_RETURN)
+            self.app.screen.board.flash((255, 0, 0))
+            self.assertEqual(self.app.screen.board.effects, [])     # no flashes with reduced effects
+        finally:
+            self.app.settings.set("reduced_effects", False)
+            kit.reduced = False
+
+    def test_the_lab_draws_with_the_campaign_board(self):
+        from environment.mission import MissionSetup
+        from gui.product.labview import ComicRenderer
+        from gui.screens.base import MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE
+        from gui.theme import COLORS
+        from gui.product import kit
+        for mode in (MODE_HUMAN_VS_AI, MODE_AI_VS_AI):
+            self.app.start_mode(mode, MissionSetup(seed=101))
+            self.assertIsInstance(self.app.screen.renderer, ComicRenderer, mode)
+            self.frames(6)
+        self.app.start_mode(MODE_RACE, MissionSetup(seed=LEVELS[3].seed))       # a campaign map in the race
+        panels = [value for value in vars(self.app.screen).values() if isinstance(value, list) and value
+                  and hasattr(value[0], "renderer")]
+        self.assertTrue(panels)
+        self.assertTrue(all(isinstance(panel.renderer, ComicRenderer) for panel in panels[0]))
+        self.frames(6)
+        self.app.show_setup(MODE_RACE)
+        self.frames(3)
+        self.assertEqual(COLORS["ink"], kit.INK)                # one palette for both halves of the game
+
+    def test_search_comparison_shows_the_real_searches(self):
+        from algorithms import astar as astar_module, bfs as bfs_module, dfs as dfs_module, greedy as greedy_module
+        from algorithms.grid_graph import GridGraph
+        self.app.show_compare(3)
+        screen = self.app.screen
+        for _frame in range(900):
+            self.app.update(1 / 30)
+            if all(view.finished for view in screen.views):
+                break
+        self.app.draw()
+        level = LEVELS[3]
+        graph = GridGraph(level.build_vault(), through_locked_doors=True)
+        for view, module in zip(screen.views, (bfs_module, dfs_module, greedy_module, astar_module)):
+            self.assertTrue(view.finished)
+            result = None
+            for result in module.search(graph, level.start, level.key):    # the search itself, run to its end
+                pass
+            self.assertEqual(view.path, result.path, module.NAME)
+            self.assertEqual(view.nodes_expanded, result.nodes_expanded, module.NAME)
+        bfs_view, _dfs_view, _greedy_view, astar_view = screen.views
+        self.assertEqual(len(bfs_view.path), len(astar_view.path))
+        self.assertLess(astar_view.nodes_expanded, bfs_view.nodes_expanded)
+        screen.choose("next")
+        self.assertEqual(screen.level.number, 5)
+
+    def test_career_board_draws_from_real_numbers(self):
+        from gui.product.career import CareerScreen
+        self.app.show_career()
+        self.assertIsInstance(self.app.screen, CareerScreen)
+        self.frames(3)
 
     def test_text_cache_stays_bounded(self):
         from gui.product import kit

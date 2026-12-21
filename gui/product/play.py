@@ -93,6 +93,7 @@ class PlayScreen:
         self.kit = app.progress.packed_kit(self.thief)
         self.game = HeistGame(level, self.thief, self.kit)
         self.board = Board(level, self.game.vault)
+        self.board.rival_period = RIVAL_PACE
         self.security_ai = load_security_controller() if level.learning_security else None
         self.rival = None
         self.rival_ai = None

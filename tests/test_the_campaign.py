@@ -527,6 +527,24 @@ class GuardKindTests(unittest.TestCase):
                 game.thief.x, game.thief.y = game.vault.start
         self.assertEqual(naps, 64)                              # two naps of 32 ticks in 240 ticks
 
+    def test_the_countdown_to_a_nap_agrees_with_the_nap(self):
+        game = HeistGame(LEVELS[0], LAIBAH)
+        game.security.kinds = ["sleepy"]
+        game.security.notice_range = 0                          # nobody is seen: a plain patrol
+        seen = []
+        for _tick in range(240):
+            game.grace = 99
+            game.step(ACTION_WAIT)
+            left = game.security.ticks_to_nap(0)
+            self.assertEqual(left == 0, game.security.is_napping(0))
+            seen.append(left)
+        for earlier, later in zip(seen, seen[1:]):              # it counts down one tick at a time
+            if earlier and later:
+                self.assertEqual(later, earlier - 1)
+        game.security.stun_guard(0, 8)
+        self.assertIsNone(game.security.ticks_to_nap(0))        # knocked out is not asleep
+        self.assertIsNone(HeistGame(LEVELS[0], LAIBAH).security.ticks_to_nap(0))    # the heavy guard never naps
+
     def test_an_alarm_keeps_the_sleepy_guard_awake(self):
         _moves, game = self.walk("sleepy", ticks=240, alert=2)
         self.assertFalse(game.security.is_napping(0))
@@ -1291,6 +1309,142 @@ class ScreenTests(unittest.TestCase):
         self.assertLess(belly_to_head("slim"), belly_to_head("regular") * 0.8)
         for kind in GUARD_KINDS:                                                         # still a whole guard
             self.assertGreater(self.pygame.mask.from_surface(guard_picture("guard/walk0", kind)).count(), 600)
+
+    # -- how the guards move and what they are seen doing -----------------------------
+    def _watch_guards(self, level, ticks=150, warm=30, pictures=8):
+        """
+        Play 'ticks' of a job with nobody noticed and draw 'pictures' pictures a tick.
+        Gives, for every guard, his kind, how often his drawing did not move between
+        two pictures (new way, old tile-to-tile way) and how far he was ever drawn
+        behind his real tile.
+        """
+        from gui.product.board import Board, BOARD_X, BOARD_Y, TILE
+        game = HeistGame(level, LAIBAH)
+        game.security.notice_range = 0
+        board = Board(level, game.vault)
+        guards = game.security.guards
+        drawn = [[] for _guard in guards]
+        jumped = [[] for _guard in guards]
+        behind = [0.0 for _guard in guards]
+        time = 0.0
+        for tick in range(ticks):
+            before = [guard.position for guard in guards]
+            game.grace = 99
+            game.step(ACTION_WAIT)
+            for picture in range(pictures):
+                alpha = picture / float(pictures)
+                time += 0.125 / pictures
+                board._people(game, alpha, time, None)
+                for index, guard in enumerate(guards):
+                    if tick < warm:
+                        continue
+                    drawn[index].append(board.spots[("guard", index)])
+                    jumped[index].append((before[index][0] + (guard.x - before[index][0]) * alpha,
+                                          before[index][1] + (guard.y - before[index][1]) * alpha))
+                    real = (BOARD_X + guard.x * TILE + TILE // 2, BOARD_Y + guard.y * TILE + TILE - 3)
+                    here = board.spots[("guard", index)]
+                    behind[index] = max(behind[index], (abs(here[0] - real[0]) + abs(here[1] - real[1])) / float(TILE))
+
+        def still(points):
+            pairs = list(zip(points, points[1:]))
+            return sum(1 for a, b in pairs if a == b) / float(len(pairs))
+        return [(game.security.kind(index).key, still(drawn[index]), still(jumped[index]), behind[index])
+                for index in range(len(guards))], game, board
+
+    def test_guards_walk_at_an_even_pace_instead_of_stop_and_go(self):
+        kinds = set()
+        for number in (1, 3, 4, 5, 8):
+            watched, _game, _board = self._watch_guards(LEVELS_BY_NUMBER[number])
+            for kind, still, still_before, behind in watched:
+                if kind == "sleepy":
+                    continue                                    # he really does stop: he lies down
+                kinds.add(kind)
+                self.assertGreater(still_before, 0.5, (number, kind))   # tile to tile: standing over half the time
+                self.assertLess(still, 0.03, (number, kind))            # now: always on the move
+                self.assertLess(behind, 1.5, (number, kind))            # and never far from his real tile
+        self.assertEqual(kinds, {"regular", "heavy", "slim", "nervous", "veteran"})
+
+    def test_a_guard_is_drawn_on_his_real_tile_when_the_game_stops(self):
+        from gui.product.board import Board, BOARD_X, BOARD_Y, TILE
+        _watched, game, board = self._watch_guards(LEVELS_BY_NUMBER[4], ticks=40)
+        time = 100.0
+        for _picture in range(40):                              # paused: alpha stays at 1
+            time += 1 / 60.0
+            board._people(game, 1.0, time, None)
+        for index, guard in enumerate(game.security.guards):
+            self.assertEqual(board.spots[("guard", index)],
+                             (BOARD_X + guard.x * TILE + TILE // 2, BOARD_Y + guard.y * TILE + TILE - 3))
+
+    def test_the_walker_follows_the_tiles_and_does_not_walk_a_jump(self):
+        from gui.product.board import Walker
+        walker = Walker((2, 2))
+        walker.follow((3, 2))
+        self.assertAlmostEqual(walker.walk(0.25), 0.25)
+        self.assertEqual(walker.spot(), (2.25, 2.0))
+        self.assertTrue(walker.moving and walker.faces_right)
+        walker.follow((4, 3), is_floor=lambda tile: tile != (4, 2))     # two steps in a tick, round a corner
+        self.assertEqual(walker.path, [(2, 2), (3, 2), (3, 3), (4, 3)])
+        self.assertAlmostEqual(walker.walk(10.0), 2.75)                 # it stops at the real tile
+        self.assertEqual(walker.spot(), (4.0, 3.0))
+        self.assertEqual(walker.walk(0.5), 0.0)                         # nowhere further to go
+        self.assertFalse(walker.moving)
+        walker.follow((20, 9))                                          # a vent: he is simply there
+        self.assertEqual((walker.spot(), walker.remaining()), ((20.0, 9.0), 0.0))
+
+    def test_the_sleepy_guard_lies_down_to_sleep_and_gets_up_again(self):
+        from gui.product.board import draw_guard, GUARD_HEIGHT
+        from heist.crew import GUARD_KINDS_BY_KEY
+        sleepy = GUARD_KINDS_BY_KEY["sleepy"]
+        canvas = self.pygame.Surface((300, 300), self.pygame.SRCALPHA)
+        standing = draw_guard(canvas, (150, 200), sleepy, 1.0)
+        asleep = draw_guard(canvas, (150, 200), sleepy, 1.0, lying=1.0)
+        self.assertGreater(asleep.width, asleep.height * 1.1)           # flat on his back: longer than he is high
+        self.assertLess(asleep.height, standing.height * 0.95)          # and lower than when he stands
+        self.assertLessEqual(asleep.bottom, 200)
+
+        level = LEVELS_BY_NUMBER[2]                                     # the job with the sleepy guard
+        from gui.product.board import Board
+        game = HeistGame(level, LAIBAH)
+        game.security.notice_range = 0
+        board = Board(level, game.vault)
+        time, lying = 0.0, {}
+        for _tick in range(100):
+            game.grace = 99
+            game.step(ACTION_WAIT)
+            for picture in range(8):
+                time += 0.125 / 8
+                board._people(game, picture / 8.0, time, None)
+            lying[game.security.clock] = (game.security.is_napping(0), board.lying[("guard", 0)])
+        naps = [clock for clock, (napping, _down) in lying.items() if napping]
+        self.assertEqual(len(naps), 32)
+        self.assertTrue(all(down == 1.0 for clock, (_n, down) in lying.items() if naps[0] + 8 <= clock <= naps[-1]))
+        self.assertTrue(all(down == 0.0 for clock, (_n, down) in lying.items()
+                            if clock < naps[0] or clock > naps[-1] + 4))
+
+    def test_the_nervous_guard_shivers_and_the_others_stand_firm(self):
+        from gui.product.board import draw_guard
+        from heist.crew import GUARD_KINDS_BY_KEY
+        canvas = self.pygame.Surface((300, 300), self.pygame.SRCALPHA)
+
+        def places(kind):
+            return {draw_guard(canvas, (150, 200), GUARD_KINDS_BY_KEY[kind], frame / 60.0).x for frame in range(30)}
+        self.assertEqual(len(places("nervous")), 2)                     # left, right, left, right
+        self.assertGreaterEqual(max(places("nervous")) - min(places("nervous")), 4)
+        for kind in ("regular", "heavy", "slim", "veteran"):
+            self.assertEqual(len(places(kind)), 1, kind)
+
+    def test_every_guard_can_be_drawn_doing_everything(self):
+        from gui.product.board import draw_guard
+        from heist.crew import GUARD_KINDS
+        canvas = self.pygame.Surface((400, 400), self.pygame.SRCALPHA)
+        for kind in GUARD_KINDS:
+            for flip in (False, True):
+                for frame in range(24):
+                    time, walked = frame / 12.0, frame * 0.11
+                    for options in ({}, {"moving": True}, {"moving": True, "chasing": True}, {"stunned": True},
+                                    {"lying": frame / 23.0}, {"drowsy": True}):
+                        box = draw_guard(canvas, (200, 300), kind, time, walked, flip=flip, **options)
+                        self.assertTrue(canvas.get_rect().contains(box), (kind.key, options))
 
     def test_text_cache_stays_bounded(self):
         from gui.product import kit

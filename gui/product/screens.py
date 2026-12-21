@@ -207,24 +207,34 @@ class GuardsScreen(Screen):
     def on_action(self, action):
         self.app.show_home()
 
+    # What each guard does on his card: (tiles walked a second, is he chasing).
+    SHOW = {"regular": (2.7, False), "heavy": (1.8, False), "slim": (4.0, True), "sleepy": (2.2, False),
+            "nervous": (2.7, False), "veteran": (2.7, False)}
+    NAP_EVERY, NAP_FOR, LIE_DOWN = 7.0, 3.5, 0.35       # seconds: the sleepy guard's card
+
     def draw(self, surface):
-        from gui.product.board import guard_picture
+        from gui.product.board import draw_guard, guard_picture
         surface.blit(kit.sunburst(kit.PLUM), (0, 0))
         kit.title(surface, "THE GUARDS", 64, (CX, 52))
-        kit.text(surface, "Each has his own uniform colour, his own build and a letter above his head.", 16,
+        kit.text(surface, "Each has his own uniform, his own build and his own way of going about the job.", 16,
                  kit.CREAM, (CX, 100))
-        frame = int(self.time * 6) % 3
         for index, kind in enumerate(GUARD_KINDS):
             card = pygame.Rect(40 + (index % 3) * 405, 124 + (index // 3) * 292, 390, 278)
             kit.panel(surface, card, kit.CREAM, radius=18)
-            napping = kind.nap is not None and int(self.time / 2.5) % 2 == 0
-            name = f"guard/walk{0 if napping else frame}"
-            image = guard_picture(name, kind, height=150)
-            if image.get_width() > 190:          # the widest one is drawn a touch smaller to stay in his box
-                image = guard_picture(name, kind, height=int(150 * 190 / image.get_width()))
-            surface.blit(image, image.get_rect(midbottom=(card.x + 100, card.y + 188)))
-            if napping:
-                kit.text(surface, "Z z z", 20, kit.PLUM, (card.x + 150, card.y + 22), family="comic")
+            speed, chasing = self.SHOW.get(kind.key, (2.7, False))
+            lying, drowsy = 0.0, False
+            if kind.nap is not None:            # he walks, nods, lies down, sleeps, gets up again
+                phase = self.time % self.NAP_EVERY
+                awake_for = self.NAP_EVERY - self.NAP_FOR
+                lying = min(1.0, max(0.0, (phase - awake_for) / self.LIE_DOWN),
+                            max(0.0, (self.NAP_EVERY - phase) / self.LIE_DOWN))
+                drowsy = awake_for - 1.6 < phase < awake_for
+            height = 150
+            width, tall = guard_picture("guard/walk0", kind, height=height).get_size()
+            if width > 190 or tall > 160:       # the widest and the tallest are drawn a touch smaller to stay in the box
+                height = int(150 * min(190.0 / width, 160.0 / tall))
+            draw_guard(surface, (card.x + 100, card.y + 188), kind, self.time, self.time * speed, lying <= 0.0,
+                       height=height, lying=lying, drowsy=drowsy, chasing=chasing, shadow=(226, 206, 160))
             x = card.x + 204
             pygame.draw.circle(surface, kit.INK, (x + 12, card.y + 36), 14)
             pygame.draw.circle(surface, kind.colour, (x + 12, card.y + 36), 11)

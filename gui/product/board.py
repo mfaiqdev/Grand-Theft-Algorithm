@@ -12,6 +12,10 @@ The picture is built in layers, back to front:
                  people standing in that row.  Blocks are a little taller than
                  a tile, so someone behind a block is partly hidden by it and
                  someone in front overlaps it.  That gives the room its depth.
+                 Guards are drawn gliding from tile to tile at their own even
+                 pace (see Walker) and acting out what they are doing (see
+                 draw_guard): the sleepy one lies down to sleep, the nervous
+                 one shivers, the heavy one waddles, the runner leans into it.
     effects      smoke, stun stars, thrown shoes, the wind-up mouse, pop-up words
     darkness     on the Blackout job everything is dark except near the thief
                  and inside torch and camera beams; in a power cut the thief
@@ -25,6 +29,7 @@ import random
 
 import pygame
 
+from environment import security as guard_rules
 from environment.security import MODE_CHASE, MODE_RETURN
 from environment.vault import WALL, DOOR, LOCKED_DOOR, OPEN_DOOR, ITEM_KEY, ITEM_GOLD, ITEM_GEM, ITEM_ENERGY
 from gui.product import kit
@@ -54,6 +59,13 @@ BEAM_CHASE = (255, 72, 72)          # the torch of a guard that is chasing
 THIEF_GLOW = 46                     # in a power cut the thief only sees itself (pixels)
 GUARD_GLOW = 84                     # ...and about two tiles around every guard
 CAMERA_GLOW = 40
+FRAMES_PER_TILE = 2.4               # walk drawings per tile walked: the feet keep time with the floor
+CATCH_UP_AFTER = 1.4                # a figure drawn this many tiles behind its real place starts to hurry
+SETTLE_SPEED = 9.0                  # tiles a second, when the game is not running or the guard is out
+PAUSED_AFTER = 0.15                 # seconds without a tick before the figures walk to their real tiles
+LIE_DOWN_TIME = 0.35                # seconds the sleepy guard takes to lie down or to get back up
+DROWSY_TICKS = 16                   # ...and he nods on his feet for two seconds before he drops
+SHADOW = (120, 76, 60)
 
 
 def centre(tile):
@@ -140,8 +152,226 @@ def guard_picture(name, kind, flip=False, height=GUARD_HEIGHT):
     return kit.remember(("guard_build", name, kind.key, flip, height), build)
 
 
+ASLEEP = "guard/dazed0"     # feet together, hands to his face: laid on his back, this is a man asleep
+
+
+def pose_picture(name, kind, flip=False, height=GUARD_HEIGHT):
+    """A guard picture for his kind.  The sleeping pose is drawn without the loose
+    sweat drops that belong to the dazed drawing it is borrowed from."""
+    if name != ASLEEP:
+        return guard_picture(name, kind, flip, height)
+
+    def build():
+        image = guard_picture(name, kind, flip, height)
+        body = pygame.mask.from_surface(image).connected_component()       # the man, not the drops
+        return body.to_surface(setsurface=image, unsetcolor=(0, 0, 0, 0))
+    return kit.remember(("guard_asleep_pose", kind.key, flip, height), build)
+
+
+def turned(name, kind, flip, height, angle):
+    """A guard picture turned 'angle' degrees anticlockwise, remembered per whole degree."""
+    angle = int(round(angle))
+    if angle == 0:
+        return pose_picture(name, kind, flip, height)
+    return kit.remember(("guard_turned", name, kind.key, flip, height, angle),
+                        lambda: pygame.transform.rotozoom(pose_picture(name, kind, flip, height), angle, 1.0))
+
+
+def _cloud(surface, spot, radius):
+    """A little comic cloud: dust at a runner's heels, breath from a tired guard."""
+    if radius >= 1.5:
+        pygame.draw.circle(surface, kit.INK, spot, radius + 1.5)
+        pygame.draw.circle(surface, kit.CREAM, spot, radius)
+
+
+def _drop(surface, spot, size):
+    pygame.draw.circle(surface, kit.INK, spot, size + 1)
+    pygame.draw.circle(surface, (150, 214, 255), spot, size)
+
+
+def draw_guard(surface, feet, kind, time, walked=0.0, moving=False, flip=False, height=GUARD_HEIGHT,
+               lying=0.0, drowsy=False, chasing=False, stunned=False, shadow=SHADOW):
+    """
+    Draw one guard doing what he is doing, and return the rectangle he fills.
+
+    feet      where he stands (middle of the bottom of the picture)
+    walked    tiles he has walked so far: it picks the walk drawing, so his
+              feet move with the ground and a slow guard takes slow steps
+    lying     0 = on his feet ... 1 = flat on his back (the sleepy guard's nap)
+    drowsy    he is about to drop off
+    The board and the Guards screen both draw through here, so a guard looks
+    and moves the same in the game as on his card.
+    """
+    scale = height / float(GUARD_HEIGHT)
+    side = -1 if flip else 1                        # +1 = he faces right
+    step = walked * FRAMES_PER_TILE
+    swing = math.sin(step * math.pi)                # one swing for every walk drawing: left, right, left
+    lying = max(0.0, min(1.0, lying))
+    down = lying * lying * (3.0 - 2.0 * lying)      # eased, so he does not drop like a plank
+    walking = moving and not stunned and down <= 0.0
+    name = f"guard/walk{int(step) % 3}" if walking else "guard/walk0"
+    lean = dx = dy = 0.0
+    if stunned:
+        name = f"guard/dazed{int(time * 8) % 3}"
+    elif down > 0.0:
+        name = ASLEEP
+    elif walking:
+        dy = -abs(swing) * 2.0
+        if kind.key == "heavy":                     # he waddles: the whole of him rocks from foot to foot
+            lean, dy = swing * 5.0, -abs(swing)
+        elif kind.key == "slim":                    # he leans into the run
+            lean = -side * (13.0 if chasing else 8.0)
+        elif kind.key == "veteran":                 # thirty years of it: he does not bounce
+            dy = 0.0
+    if kind.key == "sleepy" and drowsy and not stunned and down <= 0.0:
+        lean += math.sin(time * 3.2) * 7.0          # nodding off on his feet
+    shiver = 0.0
+    if kind.key == "nervous" and not stunned:       # he shakes, standing or walking
+        shiver = 1.0 if kit.reduced else (3.0 if chasing else 2.0)
+        dx += shiver if int(time * (9 if kit.reduced else 22)) % 2 else -shiver
+
+    plain = pose_picture(name, kind, flip, height)
+    width, tall = plain.get_size()
+    if down > 0.0:                                  # falls onto his back, away from the way he faces
+        angle = side * 6 * round(15.0 * down)
+        image = turned(name, kind, flip, height, angle)
+        if down >= 1.0:                             # asleep: his belly rises and falls
+            breath = int((math.sin(time * 2.2) * 0.5 + 0.5) * 3.99)
+            image = kit.remember(("guard_asleep", kind.key, flip, height, breath), lambda: pygame.transform.smoothscale(
+                image, (image.get_width(), int(image.get_height() * (1.0 + 0.025 * breath)))))
+        turn = math.radians(angle)
+        middle = (feet[0] - math.sin(turn) * tall / 2.0 + side * down * tall / 2.0,
+                  feet[1] - math.cos(turn) * tall / 2.0 - down * (width / 2.0 + 7 * scale))
+        box = image.get_rect(center=(middle[0], middle[1]))
+        box.bottom = min(box.bottom, int(feet[1] - 4 * scale * down))    # clear of the blocks in front of him
+    else:
+        image = turned(name, kind, flip, height, lean)
+        box = image.get_rect(midbottom=(feet[0] + dx * scale, feet[1] + dy * scale))
+
+    if shadow:
+        reach = (17 + 14 * down) * scale * max(1.0, kind.wide)
+        pygame.draw.ellipse(surface, shadow, (feet[0] - reach, feet[1] - 6 * scale, reach * 2, 11 * scale))
+    behind = -side                                  # the side his back is on
+    if walking and kind.key == "slim":              # dust kicked up at his heels
+        for puff in range(3):
+            age = (step * 0.5 + puff / 3.0) % 1.0
+            _cloud(surface, (feet[0] + behind * (12 + age * 26) * scale, feet[1] - (3 + age * 9) * scale),
+                  (5.5 - age * 5.0) * scale)
+        if chasing and not kit.reduced:             # and he is a blur
+            for line in range(3):
+                start = feet[0] + behind * (16 + line * 5) * scale
+                y = feet[1] - (20 + line * 12) * scale
+                pygame.draw.line(surface, kit.INK, (start, y), (start + behind * (14 + (line % 2) * 8) * scale, y),
+                                 max(2, int(2 * scale)))
+    surface.blit(image, box)
+
+    if stunned or down > 0.0:
+        pass
+    elif kind.key == "heavy" and walking and chasing:        # out of breath
+        for puff in range(2):
+            age = (time * 1.4 + puff * 0.5) % 1.0
+            _cloud(surface, (feet[0] + side * (20 + age * 16) * scale, box.top + (20 - age * 14) * scale),
+                  (2.5 + age * 4.0) * scale)
+        _drop(surface, (feet[0] + behind * 12 * scale, box.top + (10 + ((time * 1.3) % 1.0) * 16) * scale), 3 * scale)
+    elif kind.key == "nervous":
+        for drop in range(2):                                # sweat flies off him
+            fall = (time * 1.6 + drop * 0.5) % 1.0
+            _drop(surface, (box.centerx + (-15 if drop == 0 else 15) * scale, box.top + (12 + fall * 14) * scale),
+                  3 * scale)
+        beat = int(time * (5 if kit.reduced else 11)) % 2
+        for mark in (-1, 1):                                 # and the comic "he is shaking" marks: (( ))
+            for ring in range(2):
+                out = width / 2.0 + (3 + ring * 5 + beat * 2) * scale
+                arc = [(box.centerx + mark * out * math.cos(bend), box.centery + 8 * scale + tall * 0.3 * math.sin(bend))
+                       for bend in (-0.6 + ring * 0.15, -0.3, 0.0, 0.3, 0.6 - ring * 0.15)]
+                pygame.draw.lines(surface, kit.INK, False, arc, max(2, int(round(1.6 * scale))))
+    elif kind.key == "veteran" and not kit.reduced and (time % 2.6) < 0.35:
+        kit.star(surface, (box.centerx + side * 5 * scale, box.top + 30 * scale), 5 * scale, kit.WHITE)
+
+    if kind.key == "sleepy" and not stunned:
+        head = (box.centerx - side * tall * 0.36, box.top - 4 * scale) if down >= 0.6 else (box.centerx, box.top)
+        letters = 3 if down >= 0.6 else (1 if drowsy else 0)
+        for z in range(letters):                             # they float up from his head, growing
+            rise = (time * 0.7 + z / 3.0) % 1.0
+            kit.text(surface, "Z", int((11 + rise * 9) * max(1.0, scale * 0.8)), kit.CREAM,
+                     (head[0] - side * rise * 10 * scale, head[1] - rise * 30 * scale), family="comic", outline=kit.INK)
+    return box
+
+
 def mix(a, b, t):
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+class Walker:
+    """
+    Where one figure is drawn.
+
+    The rules move a guard a whole tile at once and then leave him standing:
+    one step every 3 ticks on patrol, every 2 in a chase, fewer again for the
+    heavy guard.  Drawn straight from that he jumps a tile, stops, jumps, and
+    the game looks as if it is lagging.  A Walker is given the tiles as the
+    guard steps on them and walks the same tiles at one even pace instead.
+
+    It only draws.  The rules never read it: beams, catches and locks all use
+    the guard's real tile, which the Walker reaches before his next step.
+    """
+
+    def __init__(self, tile):
+        self.path = [tile]          # tiles still to walk; path[0] is the one it is leaving
+        self.along = 0.0            # how far it is from path[0] to path[1], 0 to 1
+        self.seen = tile            # the real tile, as last told
+        self.walked = 0.0           # tiles walked so far (this picks the walk drawing)
+        self.moving = False
+        self.faces_right = None
+
+    def remaining(self):
+        return max(0.0, len(self.path) - 1 - self.along)
+
+    def stand_on(self, tile):
+        self.path, self.along, self.seen = [tile], 0.0, tile
+
+    def follow(self, tile, is_floor=None):
+        """Tell it the figure's real tile.  A jump (a vent, a new life) is not walked."""
+        if tile == self.seen:
+            return
+        dx, dy = tile[0] - self.seen[0], tile[1] - self.seen[1]
+        if abs(dx) + abs(dy) > 2:
+            self.stand_on(tile)
+            return
+        if abs(dx) + abs(dy) == 2:                  # two steps in one tick: walk both
+            if dx == 0 or dy == 0:
+                corner = (self.seen[0] + dx // 2, self.seen[1] + dy // 2)
+            else:
+                corner = (tile[0], self.seen[1])
+                if is_floor is not None and not is_floor(corner):
+                    corner = (self.seen[0], tile[1])
+            self.path.append(corner)
+        self.path.append(tile)
+        self.seen = tile
+        if self.remaining() > 3.0:                  # far too far behind to walk it honestly
+            self.stand_on(tile)
+
+    def walk(self, tiles):
+        """Walk up to 'tiles' further along the path."""
+        moved = 0.0
+        while tiles > 1e-9 and len(self.path) > 1:
+            if self.path[1][0] != self.path[0][0]:
+                self.faces_right = self.path[1][0] > self.path[0][0]
+            step = min(tiles, 1.0 - self.along)
+            self.along += step
+            tiles -= step
+            moved += step
+            if self.along >= 1.0 - 1e-9:
+                self.path.pop(0)
+                self.along = 0.0
+        self.walked += moved
+        self.moving = moved > 1e-6 or self.remaining() > 0.02
+        return moved
+
+    def spot(self):
+        if len(self.path) > 1:
+            return mix(self.path[0], self.path[1], self.along)
+        return (float(self.path[0][0]), float(self.path[0][1]))
 
 
 class Board:
@@ -151,6 +381,13 @@ class Board:
         self.before = {}            # who stood where before the last tick
         self.facing = {}            # last left/right direction of each actor
         self.moving = {}
+        self.walkers = {}           # a Walker for every guard and for the rival
+        self.spots = {}             # where each of them was drawn this frame (pixels)
+        self.lying = {}             # how far each sleepy guard has lain down, 0 to 1
+        self.rival_period = 3       # ticks the rival takes for one tile
+        self._alpha = None
+        self._time = None
+        self._held = 0.0
         self.floor = self._build_floor(vault)
         self.rows = [self._build_row(vault, y) for y in range(ROWS)]
         self.light = None
@@ -244,6 +481,62 @@ class Board:
             self.facing[who] = now[0] > old[0]
         spot = mix(old, now, min(1.0, alpha))
         return (BOARD_X + spot[0] * TILE + TILE // 2, BOARD_Y + spot[1] * TILE + TILE - 3)
+
+    def _clock(self, alpha, time):
+        """
+        How much time has passed since the last picture: (ticks, seconds, paused).
+        'alpha' runs from 0 to 1 inside a tick and starts again at the next, so the
+        ticks can be counted here without the screen having to report them.
+        """
+        last, self._alpha = self._alpha, alpha
+        seconds = 0.0 if self._time is None else max(0.0, min(0.1, time - self._time))
+        self._time = time
+        self._held = self._held + seconds if alpha >= 1.0 else 0.0
+        if last is None:
+            return 0.0, seconds, False
+        ticks = alpha - last if alpha >= last else (1.0 - last) + alpha
+        return ticks, seconds, self._held > PAUSED_AFTER
+
+    def _walk(self, who, now, period, passed, is_floor=None, hurry=False, hold=False):
+        """Move this figure's Walker on and return where to draw its feet."""
+        ticks, seconds, paused = passed
+        walker = self.walkers.get(who)
+        if walker is None:
+            walker = self.walkers[who] = Walker(now)
+        walker.follow(now, is_floor)
+        behind = walker.remaining()
+        pace = ticks / max(0.5, period)
+        if behind > CATCH_UP_AFTER:
+            pace *= 1.0 + (behind - CATCH_UP_AFTER) * 1.5
+        if hurry or paused:
+            pace = max(pace, seconds * SETTLE_SPEED)
+        walker.walk(0.0 if hold else pace)
+        self.moving[who] = walker.moving
+        if walker.faces_right is not None:
+            self.facing[who] = walker.faces_right
+        x, y = walker.spot()
+        self.spots[who] = (int(round(BOARD_X + x * TILE + TILE // 2)), int(round(BOARD_Y + y * TILE + TILE - 3)))
+        return self.spots[who]
+
+    def _feet(self, who, now):
+        """Where this figure was drawn this frame (its real tile if it has not been drawn yet)."""
+        return self.spots.get(who) or (BOARD_X + now[0] * TILE + TILE // 2, BOARD_Y + now[1] * TILE + TILE - 3)
+
+    @staticmethod
+    def _guard_period(game, index, guard):
+        """How many ticks this guard takes for one tile right now: the original rules, then his kind."""
+        if guard.mode in (MODE_CHASE, MODE_RETURN):
+            period = guard_rules.GUARD_CHASE_INTERVAL
+        elif getattr(game, "alert_level", 0) > 0:
+            period = guard_rules.GUARD_ALERT_PATROL_INTERVAL
+        else:
+            period = guard_rules.GUARD_PATROL_INTERVAL
+        kind = game.security.kind(index)
+        if kind.rest_every > 1:                     # the heavy guard sits out one tick in three
+            period *= kind.rest_every / (kind.rest_every - 1.0)
+        elif kind.extra_every:                      # the runner gets an extra turn
+            period *= kind.extra_every / (kind.extra_every + 1.0)
+        return float(period)
 
     # -- effects ------------------------------------------------------------------------
     def say(self, words, tile, colour=kit.YELLOW, size=26):
@@ -451,20 +744,34 @@ class Board:
         people = []
         key = game.character.key
         frame = int(time * 10) % 3
+        passed = self._clock(alpha, time)
+        is_floor = lambda tile: game.vault.is_walkable(*tile)
         for index, camera in enumerate(game.security.cameras):
             people.append((camera.y, self._camera_drawer(game, camera)))
         for index, guard in enumerate(game.security.guards):
             who = ("guard", index)
-            feet = self._place(who, guard.position, alpha)
-            people.append((guard.y, self._guard_drawer(game, index, guard, feet, frame, time)))
+            out = game.security.is_stunned(index) or game.security.is_napping(index)
+            feet = self._walk(who, guard.position, self._guard_period(game, index, guard), passed, is_floor,
+                              hurry=out, hold=self.lying.get(who, 0.0) > 0.5 and not out)
+            asleep = game.security.is_napping(index) and self.walkers[who].remaining() < 0.05
+            change = passed[1] / LIE_DOWN_TIME
+            self.lying[who] = max(0.0, min(1.0, self.lying.get(who, 0.0) + (change if asleep else -change)))
+            people.append((self._row(feet), self._guard_drawer(game, index, guard, feet, time)))
         if rival is not None and not rival.is_over():
-            feet = self._place("rival", rival.thief.position, alpha)
-            people.append((rival.thief.y, self._rival_drawer(key, feet, frame)))
+            feet = self._walk("rival", rival.thief.position, self.rival_period, passed, is_floor)
+            walker = self.walkers["rival"]
+            frame_rival = int(walker.walked * FRAMES_PER_TILE) % 3 if walker.moving else 1
+            people.append((self._row(feet), self._rival_drawer(key, feet, frame_rival)))
         if game.decoy is not None:
             people.append((game.decoy[0][1], self._decoy_drawer(key, game.decoy, time)))
         feet = self._place("thief", game.thief.position, alpha)
         people.append((game.thief.y, self._thief_drawer(game, key, feet, frame, time)))
         return people
+
+    @staticmethod
+    def _row(feet):
+        """The row a figure is drawn with: while it is between two rows, the lower one."""
+        return max(0, min(ROWS - 1, int(math.ceil((feet[1] - BOARD_Y - TILE + 3) / float(TILE) - 0.05))))
 
     def _thief_drawer(self, game, key, feet, frame, time):
         moving = self.moving.get("thief", False)
@@ -503,55 +810,47 @@ class Board:
 
     def _rival_drawer(self, key, feet, frame):
         def build():
-            ghost = kit.picture("crew/faiq_walk1", THIEF_HEIGHT).copy()
+            ghost = kit.picture(f"crew/faiq_walk{frame}", THIEF_HEIGHT, flip).copy()
             ghost.fill((90, 170, 255, 150), special_flags=pygame.BLEND_RGBA_MULT)
             return ghost
-        image = kit.remember("rival_ghost", build)
+        flip = not self.facing.get("rival", True)
+        image = kit.remember(("rival_ghost", frame, flip), build)
 
         def draw(surface):
             surface.blit(image, image.get_rect(midbottom=feet))
             kit.text(surface, "AI", 13, kit.BLUE, (feet[0], feet[1] - THIEF_HEIGHT - 6), outline=kit.INK)
         return draw
 
-    def _guard_drawer(self, game, index, guard, feet, frame, time):
+    def _guard_drawer(self, game, index, guard, feet, time):
         who = ("guard", index)
-        stunned = game.security.is_stunned(index)
-        napping = game.security.is_napping(index)
-        kind = game.security.kind(index)
+        security = game.security
+        stunned = security.is_stunned(index)
+        kind = security.kind(index)
+        walker = self.walkers[who]
+        lying = self.lying.get(who, 0.0)
+        to_nap = getattr(security, "ticks_to_nap", lambda _index: None)(index)
+        drowsy = to_nap is not None and 0 < to_nap <= DROWSY_TICKS
         flip = not self.facing.get(who, guard.facing[0] >= 0)
-        if stunned:
-            image = guard_picture(f"guard/dazed{int(time * 8) % 3}", kind, flip)
-        else:
-            image = guard_picture(f"guard/walk{frame if self.moving.get(who) and not napping else 0}", kind, flip)
+        chasing = guard.mode == MODE_CHASE
 
         def draw(surface):
-            pygame.draw.ellipse(surface, (120, 76, 60), (feet[0] - 17, feet[1] - 6, 34, 11))
-            surface.blit(image, image.get_rect(midbottom=feet))
-            top = (feet[0], feet[1] - image.get_height() - 10)
+            box = draw_guard(surface, feet, kind, time, walker.walked, walker.moving, flip, GUARD_HEIGHT,
+                             lying, drowsy, chasing, stunned)
+            top = (box.centerx, box.top - 10)
             if kind.key != "regular":            # a badge says which sort of guard this is
-                spot = (feet[0] + 20, feet[1] - image.get_height() + 6)
+                spot = (box.right - 2, box.top + 2) if lying > 0.5 else (box.centerx + 20, box.top + 6)
                 pygame.draw.circle(surface, kit.INK, spot, 10)
                 pygame.draw.circle(surface, kind.colour, spot, 8)
                 kit.text(surface, kind.badge, 12, kit.INK, spot)
-            if kind.calls_backup and not stunned:        # the nervous one sweats
-                for drop in range(2):
-                    fall = (time * 1.6 + drop * 0.5) % 1.0
-                    side = -15 if drop == 0 else 15
-                    centre_x, centre_y = feet[0] + side, feet[1] - image.get_height() + 12 + fall * 14
-                    pygame.draw.circle(surface, kit.INK, (centre_x, centre_y), 4)
-                    pygame.draw.circle(surface, (150, 214, 255), (centre_x, centre_y), 3)
-            if napping:
-                for z in range(3):
-                    rise = (time * 0.8 + z * 0.33) % 1.0
-                    kit.text(surface, "Z", 14 + z * 4, kit.CREAM, (top[0] + 10 + z * 8, top[1] + 12 - rise * 26),
-                             family="comic", outline=kit.INK)
+            if lying > 0.0:
+                pass                             # asleep: the Z's say it
             elif stunned:
                 for spin in range(3):
                     angle = time * 6 + spin * math.tau / 3
                     kit.star(surface, (top[0] + math.cos(angle) * 14, top[1] + 8 + math.sin(angle) * 5), 6, kit.YELLOW)
-                seconds = game.security.stun[index] / 8.0
+                seconds = security.stun[index] / 8.0
                 kit.text(surface, f"{seconds:.1f}s", 14, kit.CREAM, (top[0], top[1] - 10), outline=kit.INK)
-            elif guard.mode == MODE_CHASE:
+            elif chasing:
                 kit.text(surface, "!", 30, kit.RED, (top[0], top[1] + int(math.sin(time * 14) * 2)), family="comic", outline=kit.INK)
             elif guard.mode == MODE_RETURN:
                 kit.text(surface, "?", 24, kit.CREAM, top, family="comic", outline=kit.INK)
@@ -632,7 +931,7 @@ class Board:
         for (x, y) in lit:
             dark.fill((0, 0, 0, 205), (x * TILE, y * TILE, TILE, TILE), special_flags=pygame.BLEND_RGBA_SUB)
         for index, guard in enumerate(game.security.guards):
-            light(self._place(("guard", index), guard.position, alpha), GUARD_GLOW)
+            light(self._feet(("guard", index), guard.position), GUARD_GLOW)
         for camera in game.security.cameras:
             light(centre(camera.position), CAMERA_GLOW, lift=6)
         if spotlight:

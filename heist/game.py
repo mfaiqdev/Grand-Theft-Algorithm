@@ -121,6 +121,16 @@ class HeistSecurity(SecuritySystem):
         return (guard.mode == MODE_PATROL and self._alert < 2
                 and (self.clock + NAP_OFFSET + index * 17) % nap[1] >= nap[1] - nap[0])
 
+    def ticks_to_nap(self, index):
+        """Ticks until the sleepy guard next dozes off: 0 = asleep now, None = not going to."""
+        nap = self.kind(index).nap
+        if not nap or self.stun[index] > 0:
+            return None
+        if self.guards[index].mode != MODE_PATROL or self._alert >= 2:
+            return None
+        asleep_from = nap[1] - nap[0]
+        return max(0, asleep_from - (self.clock + NAP_OFFSET + index * 17) % nap[1])
+
     # -- questions --------------------------------------------------------
     def is_stunned(self, index):
         return self.stun[index] > 0

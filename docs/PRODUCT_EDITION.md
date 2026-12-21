@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 534 tests: the 439 that existed and
-95 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 541 tests: the 439 that existed and
+102 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
@@ -292,6 +292,36 @@ the drawing row by row from a profile kept with each kind in `heist/crew.py`,
 so the heavy guard gets a real belly, the slim one thin legs on a taller body,
 the veteran broad shoulders, the nervous one is small. It is a look only; the
 rules in the table below are what change the game.
+
+**How guards are drawn moving.** The original rules move a guard one whole tile
+and then leave him standing: a step every 3 ticks on patrol, every 2 in a chase.
+Drawn straight from that, every guard jumped a tile and stood still for 56 to
+79 percent of the pictures, which looked like the game lagging (worst for the
+heavy guard, who also sits out one tick in three). `Walker` in
+`gui/product/board.py` is given the tiles as the guard steps on them and walks
+them at one even pace, worked out from the same intervals the rules use and
+the guard's kind. Measured over 170 ticks of patrol on every job
+(8 pictures a tick): the drawing now never stands still while the guard is on
+his rounds, and is never drawn more than 1.3 tiles from his real tile (1.5 for
+the sleepy guard in the moment he gets up). The
+rival's ghost and the guards in the AI & DSA Lab go through the same code. It
+is drawing only: beams, catches and locks still use the real tile, and when
+the game stops (pause, capture) every guard is drawn on his real tile.
+
+**What guards are seen doing** (`draw_guard`, used by the board and by the
+Guards screen, so the card shows what the game shows):
+
+| Guard | What you see |
+|---|---|
+| Neend Nawab (sleepy) | nods on his feet for two seconds, then lies down on his back and sleeps with Z's rising; gets up when the nap ends |
+| Ghabra Gaya (nervous) | shivers the whole time, with shake marks and sweat; harder in a chase |
+| Bhari Bhai (heavy) | waddles from foot to foot with slow steps; puffs and sweats in a chase |
+| Tez Raftaar (slim) | leans into the run and kicks up dust; speed lines in a chase |
+| Ustad Jee (veteran) | walks level, no bounce; his badge glints |
+
+The walk drawing is picked from the distance walked, so feet keep time with
+the floor and a slower guard takes slower steps. "Reduced effects" softens the
+shiver and drops the glint and the speed lines.
 
 | Guard | What is different |
 |---|---|

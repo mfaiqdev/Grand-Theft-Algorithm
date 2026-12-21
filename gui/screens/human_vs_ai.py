@@ -23,7 +23,7 @@ from gui import hud
 from gui.audio import audio
 from gui.menu import ButtonMenu
 from gui.panels import draw_sentinel, draw_trap_detector
-from gui.renderer import Renderer
+from gui.product.labview import ComicRenderer as Renderer   # the campaign's board, in the Lab
 from gui.screens.base import MODE_HUMAN_VS_AI
 from gui.screens.mission_screen import ModeScreen, STEP_INTERVAL
 from gui.screens.results import OUTCOME_TEXT, OUTCOME_COLORS, comparison_rows

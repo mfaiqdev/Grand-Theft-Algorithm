@@ -80,6 +80,7 @@ class Board:
         self.floor = self._build_floor(vault)
         self.rows = [self._build_row(vault, y) for y in range(ROWS)]
         self.light = None
+        self.route_colour = kit.MINT    # the Lab's race gives every searcher its own colour
 
     # -- static layers --------------------------------------------------------------
     def _build_floor(self, vault):
@@ -339,9 +340,9 @@ class Board:
                 t = ((dash + (time * 3) % 1) / 4)
                 x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
                 pygame.draw.circle(surface, kit.INK, (x, y), 5)
-                pygame.draw.circle(surface, kit.MINT, (x, y), 3)
+                pygame.draw.circle(surface, self.route_colour, (x, y), 3)
         if points:
-            pygame.draw.circle(surface, kit.MINT, points[-1], 15 + int(3 * math.sin(time * 6)), 3)
+            pygame.draw.circle(surface, self.route_colour, points[-1], 15 + int(3 * math.sin(time * 6)), 3)
 
     def _draw_items(self, surface, game, time):
         for (x, y), kind in game.vault.items.items():

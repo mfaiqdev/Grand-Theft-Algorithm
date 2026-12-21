@@ -51,37 +51,22 @@ class Button:
         return self.glow
 
     def draw(self, screen, selected=False, primary=False):
+        """The comic button used everywhere: paper, an ink outline and a drop shadow."""
         glow = self._animate(selected and self.enabled)
         rect = self.rect
-        points = fx.chamfer_points(rect, self.CUT)
-        text_color = COLORS["text"]
+        ink = COLORS["ink"]
+        text_color = ink
         if not self.enabled:
-            fill, border, text_color = (12, 16, 26), (30, 38, 54), COLORS["dim"]
+            fill, text_color = (136, 120, 132), (86, 72, 88)
         elif self.active:
-            fill = mix_colors((12, 50, 66), (16, 78, 100), glow)
-            border = COLORS["accent"]
+            fill = COLORS["gold"]
         elif primary:
-            fill = mix_colors((12, 40, 54), (24, 150, 190), glow)
-            border = COLORS["accent"]
-            text_color = mix_colors(COLORS["text"], (255, 255, 255), glow)
+            fill = mix_colors((255, 224, 134), COLORS["gold"], glow)
         else:
-            fill = mix_colors((17, 23, 37), (14, 54, 72), glow)
-            border = mix_colors(COLORS["border"], COLORS["accent"], glow)
-
-        if glow > 0.02:                                 # light spilling around the button
-            size = (rect.width + 60, rect.height + 44)
-            wide = fx.remember(("button_halo", size), lambda: pygame.transform.smoothscale(
-                fx.glow(rect.height + 18, COLORS["accent"], 46), size))
-            wide.set_alpha(int(255 * glow))
-            screen.blit(wide, (rect.x - 30, rect.y - 22))
-        pygame.draw.polygon(screen, fill, points)
-        sheen = pygame.Rect(rect.x + self.CUT, rect.y + 1, rect.width - self.CUT - 2, 1)
-        pygame.draw.rect(screen, mix_colors(fill, (255, 255, 255), 0.10), sheen)
-        pygame.draw.polygon(screen, border, points, 1)
-        if self.enabled and (glow > 0.02 or self.active):  # accent bar on the left
-            height = int((rect.height - 14) * max(glow, 1.0 if self.active else 0.0))
-            pygame.draw.rect(screen, COLORS["accent"],
-                             (rect.x + 3, rect.centery - height // 2, 3, height))
+            fill = mix_colors(COLORS["paper"], COLORS["gold"], glow)
+        pygame.draw.rect(screen, ink, rect.move(0, 4), border_radius=9)
+        pygame.draw.rect(screen, fill, rect, border_radius=9)
+        pygame.draw.rect(screen, ink, rect, 2, border_radius=9)
         font = get_font(self.font_size, True)
         center = [rect.centerx, rect.centery]
         room = rect.width - 16
@@ -90,7 +75,7 @@ class Button:
             center[0] += 10
             room -= 30
         if self.hint:
-            draw_text(screen, self.hint, get_font(11, True), COLORS["dim"],
+            draw_text(screen, self.hint, get_font(11, True), mix_colors(text_color, fill, 0.35),
                       (rect.right - 10, rect.centery), "midright")
         draw_text(screen, self.label, font, text_color, center, "center", max_width=room)
 
@@ -138,8 +123,9 @@ class Slider:
 # Backgrounds and panels
 # ---------------------------------------------------------------------------
 def draw_background(screen):
-    """The dark city behind the quieter screens."""
-    screen.blit(still_city(), (0, 0))
+    """The striped comic backdrop: the same one the campaign screens use."""
+    from gui.product import kit                 # imported here: kit itself imports the theme
+    screen.blit(kit.sunburst(kit.PLUM), (0, 0))
 
 
 def _panel_picture(size):
@@ -149,13 +135,8 @@ def _panel_picture(size):
         if len(_panel_cache) > 120:
             _panel_cache.clear()
         picture = pygame.Surface(size, pygame.SRCALPHA)
-        body = fx.vertical_gradient(size, (18, 25, 41, 238), (10, 14, 24, 238)).copy()
-        mask = pygame.Surface(size, pygame.SRCALPHA)
-        pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=6)
-        body.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-        picture.blit(body, (0, 0))
-        pygame.draw.rect(picture, (38, 51, 76), picture.get_rect(), 1, border_radius=6)
-        pygame.draw.line(picture, (58, 76, 108), (8, 0), (size[0] - 9, 0))     # top light
+        pygame.draw.rect(picture, COLORS["panel"] + (246,), picture.get_rect(), border_radius=10)
+        pygame.draw.rect(picture, COLORS["ink"], picture.get_rect(), 3, border_radius=10)
         _panel_cache[size] = picture
     return picture
 
@@ -188,7 +169,7 @@ def draw_panel(screen, rect, title="", tag="", accent=None):
         draw_text(screen, tag.upper(), get_font(11, True), mix_colors(color, COLORS["muted"], 0.45),
                   (rect.right - 12, rect.y + 10), "topright",
                   max_width=rect.right - 24 - title_box.right)
-    pygame.draw.line(screen, (32, 44, 66), (rect.x + 10, rect.y + 28), (rect.right - 11, rect.y + 28))
+    pygame.draw.line(screen, COLORS["border"], (rect.x + 10, rect.y + 28), (rect.right - 11, rect.y + 28))
     return pygame.Rect(rect.x + 12, rect.y + 34, rect.width - 24, rect.height - 40)
 
 

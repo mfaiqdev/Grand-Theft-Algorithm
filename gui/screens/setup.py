@@ -17,7 +17,7 @@ from environment.seeds import random_seed, split_of_seed
 from environment.vault import ITEM_GOLD, ITEM_GEM, ITEM_ENERGY
 from gui import fx, hud
 from gui.audio import audio
-from gui.renderer import Renderer
+from gui.product.labview import ComicRenderer as Renderer   # the campaign's board, in the Lab
 from gui.screens.base import Screen, MODE_TITLES, MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE
 from gui.theme import COLORS, get_font, draw_text
 from gui.widgets import (

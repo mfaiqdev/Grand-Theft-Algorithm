@@ -19,7 +19,7 @@ from environment.session import MissionRun
 from gui import fx, hud
 from gui.audio import audio
 from gui.panels import draw_sentinel, draw_trap_detector
-from gui.renderer import Renderer
+from gui.product.labview import ComicRenderer as Renderer   # the campaign's board, in the Lab
 from gui.screens.base import MODE_AI_VS_AI
 from gui.screens.mission_screen import ModeScreen
 from gui.screens.results import OUTCOME_TEXT, OUTCOME_COLORS

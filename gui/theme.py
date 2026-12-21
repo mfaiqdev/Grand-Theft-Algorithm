@@ -22,44 +22,49 @@ WINDOW_HEIGHT = 720
 
 ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
 
+# One palette for the whole game: the campaign screens (gui/product/kit.py) and
+# the AI & DSA Lab screens (gui/screens/) both draw with these colours, so no
+# screen looks like it came from a different game.  Plum night, cream paper,
+# yellow for "this one", mint for the thief, peach floors and teal walls.
 COLORS = {
     # the world
-    "background": (7, 10, 18),
-    "panel": (13, 18, 30),
-    "panel_light": (24, 32, 50),
-    "border": (40, 54, 80),
-    "border_light": (70, 90, 126),
+    "background": (38, 24, 46),
+    "panel": (58, 36, 62),
+    "panel_light": (84, 56, 90),
+    "border": (112, 80, 118),
+    "border_light": (170, 132, 170),
+    "paper": (255, 240, 205),       # buttons and cards
     # text
-    "text": (226, 234, 245),
-    "muted": (126, 142, 168),
-    "dim": (82, 96, 122),
+    "text": (255, 240, 205),
+    "muted": (206, 184, 196),
+    "dim": (150, 126, 150),
     # the cast
-    "accent": (56, 214, 255),       # cyan  - the thief and main highlights
-    "accent_dark": (10, 60, 82),
-    "gold": (255, 200, 64),         # loot, keys, the vault
-    "gold_dark": (120, 82, 10),
-    "red": (255, 76, 76),           # detection, alarm, guards chasing
-    "red_dark": (92, 18, 26),
-    "orange": (255, 158, 54),       # suspicion, warnings
-    "green": (64, 226, 160),        # success, exit, energy
-    "purple": (168, 140, 255),      # gems, search overlays
-    "ink": (4, 6, 12),
+    "accent": (96, 226, 180),       # mint  - the thief and main highlights
+    "accent_dark": (20, 86, 76),
+    "gold": (255, 201, 60),         # loot, keys, the vault, "selected"
+    "gold_dark": (122, 84, 14),
+    "red": (232, 74, 80),           # detection, alarm, guards chasing
+    "red_dark": (98, 28, 42),
+    "orange": (246, 140, 62),       # suspicion, warnings
+    "green": (70, 200, 128),        # success, exit, energy
+    "purple": (178, 118, 255),      # gems, cameras, search overlays
+    "ink": (34, 22, 40),
     # the vault
-    "floor_a": (38, 46, 66),
-    "floor_b": (42, 51, 73),
-    "restricted": (62, 34, 48),
-    "restricted_line": (112, 44, 60),
-    "wall": (64, 78, 108),
-    "wall_top": (96, 114, 150),
-    "door": (88, 108, 148),
-    "locked": (176, 52, 62),
+    "floor_a": (247, 180, 130),
+    "floor_b": (243, 172, 122),
+    "restricted": (240, 128, 112),
+    "restricted_line": (198, 84, 84),
+    "wall": (28, 180, 142),
+    "wall_top": (126, 236, 202),
+    "door": (78, 92, 152),
+    "locked": (226, 70, 76),
 }
 
 FONT_FILES = {
     # family -> (regular file, bold file)
     "ui": ("ChakraPetch-Medium.ttf", "ChakraPetch-Bold.ttf"),
     "light": ("ChakraPetch-Regular.ttf", "ChakraPetch-SemiBold.ttf"),
-    "display": ("BebasNeue-Regular.ttf", "BebasNeue-Regular.ttf"),
+    "display": ("Bangers-Regular.ttf", "Bangers-Regular.ttf"),      # headings, as in the campaign
     "comic": ("Bangers-Regular.ttf", "Bangers-Regular.ttf"),
     "bubble": ("ComicNeue-Bold.ttf", "ComicNeue-Bold.ttf"),
 }

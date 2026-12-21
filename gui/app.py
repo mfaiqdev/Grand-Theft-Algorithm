@@ -101,6 +101,10 @@ class App:
         from gui.product.screens import CrewScreen
         self.show(CrewScreen(self, then))
 
+    def show_guards(self):
+        from gui.product.screens import GuardsScreen
+        self.show(GuardsScreen(self))
+
     def show_jobs(self):
         from gui.product.screens import JobsScreen
         self.show(JobsScreen(self))

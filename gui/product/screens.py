@@ -12,7 +12,7 @@ from gui.product import kit
 from gui.product.kit import Button, Screen
 from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
 from heist import rating, writing
-from heist.crew import CREW, CREW_BY_KEY, GADGETS
+from heist.crew import CREW, CREW_BY_KEY, GADGETS, GUARD_KINDS
 from heist.levels import LEVELS, LEVELS_BY_NUMBER
 from heist.progress import ACHIEVEMENTS
 
@@ -32,9 +32,9 @@ class HomeScreen(Screen):
             play = "REPLAY THE LAST CACHE"
         else:
             play = f"CONTINUE:  JOB {progress.next_job():02d}"
-        entries = [(play, "play"), ("PICK A JOB", "jobs"), ("THE CREW", "crew"),
+        entries = [(play, "play"), ("PICK A JOB", "jobs"), ("THE CREW", "crew"), ("THE GUARDS", "guards"),
                    ("AI & DSA LAB", "lab"), ("THE CAREER PLAN", "story"), ("HOW TO PLAY", "how")]
-        self.buttons = [Button(label, action, (CX - 190, 288 + index * 54, 380, 44), size=25, primary=index == 0)
+        self.buttons = [Button(label, action, (CX - 190, 282 + index * 47, 380, 39), size=24, primary=index == 0)
                         for index, (label, action) in enumerate(entries)]
         self.buttons += [Button("CAREER", "career", (40, 650, 140, 40), size=20),
                          Button("TROPHIES", "trophies", (190, 650, 140, 40), size=20),
@@ -50,6 +50,8 @@ class HomeScreen(Screen):
             app.show_jobs()
         elif action == "crew":
             app.show_crew()
+        elif action == "guards":
+            app.show_guards()
         elif action == "lab":
             app.show_main_menu()
         elif action == "story":
@@ -194,6 +196,43 @@ class CrewScreen(Screen):
         self.draw_buttons(surface)
 
 
+class GuardsScreen(Screen):
+    """Know your enemy: the six sorts of guard, what each does and how to get past him."""
+    backdrop = kit.PLUM
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.buttons = [self.back_button()]
+
+    def on_action(self, action):
+        self.app.show_home()
+
+    def draw(self, surface):
+        from gui.product.board import guard_picture
+        surface.blit(kit.sunburst(kit.PLUM), (0, 0))
+        kit.title(surface, "THE GUARDS", 64, (CX, 52))
+        kit.text(surface, "The letter above a guard's head tells you which one he is.", 16, kit.CREAM, (CX, 100))
+        frame = int(self.time * 6) % 3
+        for index, kind in enumerate(GUARD_KINDS):
+            card = pygame.Rect(40 + (index % 3) * 405, 124 + (index // 3) * 292, 390, 278)
+            kit.panel(surface, card, kit.CREAM, radius=18)
+            napping = kind.nap is not None and int(self.time / 2.5) % 2 == 0
+            image = guard_picture(f"guard/walk{0 if napping else frame}", kind, height=150)
+            surface.blit(image, image.get_rect(midbottom=(card.x + 84, card.y + 176)))
+            if napping:
+                kit.text(surface, "Z z z", 20, kit.PLUM, (card.x + 120, card.y + 30), family="comic")
+            pygame.draw.circle(surface, kit.INK, (card.x + 150, card.y + 44), 15)
+            pygame.draw.circle(surface, kind.colour, (card.x + 150, card.y + 44), 12)
+            kit.text(surface, kind.badge, 16, kit.INK, (card.x + 150, card.y + 44))
+            x = card.x + 176
+            kit.text(surface, kind.name.upper(), 28, kit.INK, (x, card.y + 36), "midleft", family="comic")
+            kit.text(surface, kind.title, 14, kit.RED, (x, card.y + 62), "midleft")
+            kit.paragraph(surface, kind.text, 14, kit.INK, (x, card.y + 78, card.right - x - 16, 110), line_gap=5, bold=False)
+            kit.text(surface, "HOW TO BEAT HIM", 13, kit.TEAL, (card.x + 20, card.y + 204), "midleft", family="comic")
+            kit.paragraph(surface, kind.counter, 14, kit.INK, (card.x + 20, card.y + 216, card.width - 40, 56), line_gap=5)
+        self.draw_buttons(surface)
+
+
 class JobsScreen(Screen):
     backdrop = kit.PLUM
 
@@ -335,7 +374,7 @@ class KitScreen(Screen):
 
 
 HOW_ROWS = [
-    ("MOVE", "WASD or the arrow keys. Or click a tile: A* plans the walk for you."),
+    ("MOVE", "WASD or arrows, or click a tile and A* walks you. On a vent grate, press V to crawl to its twin."),
     ("THE JOB", "Gold key, red lock, loot, green exit. One piece of loot is enough."),
     ("STAY HIDDEN", "Purple tiles are camera beams, yellow tiles are what a guard sees. Do not stand in them."),
     ("LIVES", "Three per job. Caught? You lose one and carry on from that very tile while the guards are dazed."),

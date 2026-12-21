@@ -440,6 +440,131 @@ class LockdownTests(unittest.TestCase):
         self.assertEqual([level.number for level in LEVELS if level.learning_security], [6, 8])
 
 
+class VentTests(unittest.TestCase):
+    def setUp(self):
+        self.level = LEVELS_BY_NUMBER[3]
+        self.game = HeistGame(self.level, LAIBAH)
+        self.game.grace = 10 ** 6
+        self.one, self.other = self.level.vents[0]
+
+    def test_a_vent_leads_to_its_twin_and_back(self):
+        game = self.game
+        self.assertIsNone(game.vent_here())
+        self.assertFalse(game.use_vent())                       # not standing on a grate
+        game.thief.x, game.thief.y = self.one
+        energy = game.thief.energy
+        self.assertEqual(game.vent_here(), self.other)
+        self.assertTrue(game.use_vent())
+        self.assertEqual(game.thief.position, self.other)
+        self.assertLess(game.thief.energy, energy)
+        self.assertFalse(game.use_vent())                       # it needs a rest first
+        self.assertEqual(game.thief.position, self.other)
+        for _tick in range(40):
+            game.grace = 99
+            game.step(ACTION_WAIT)
+        self.assertTrue(game.use_vent())
+        self.assertEqual(game.thief.position, self.one)
+        self.assertEqual(game.vents_used, 2)
+
+    def test_no_vent_skips_the_red_lock(self):
+        """Both ends of every vent can be walked to from the start without opening a lock."""
+        from environment.vault import FLOOR
+        for level in LEVELS:
+            vault = level.build_vault()
+            reached, frontier = {vault.start}, [vault.start]
+            while frontier:
+                x, y = frontier.pop()
+                for step in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    tile = (x + step[0], y + step[1])
+                    if tile not in reached and vault.is_walkable(*tile):
+                        reached.add(tile)
+                        frontier.append(tile)
+            for pair in level.vents:
+                for tile in pair:
+                    self.assertIn(tile, reached, level.name)
+                    self.assertEqual(vault.grid[tile[1]][tile[0]], FLOOR, level.name)
+                    self.assertNotIn(tile, vault.items, level.name)
+        self.assertEqual([level.number for level in LEVELS if level.vents], [2, 3, 4, 5, 6, 7, 8])
+
+
+class GuardKindTests(unittest.TestCase):
+    """One guard of one kind on job 1's hallway route, with the thief parked far away."""
+
+    def walk(self, kind, ticks=120, alert=0):
+        game = HeistGame(LEVELS[0], LAIBAH)
+        game.security.kinds = [kind]
+        game.grace = 10 ** 6
+        moves, last = 0, game.security.guards[0].position
+        for _tick in range(ticks):
+            game.alert_level = alert
+            game.alert_timer = 40
+            game.step(ACTION_WAIT)
+            here = game.security.guards[0].position
+            moves += here != last
+            last = here
+        return moves, game
+
+    def test_heavy_is_slower_and_slim_is_faster(self):
+        regular, _game = self.walk("regular")
+        heavy, _game = self.walk("heavy")
+        slim, _game = self.walk("slim")
+        self.assertEqual(regular, 40)                           # the original pace: one tile every 3 ticks
+        self.assertLess(heavy, regular * 0.75)
+        self.assertGreater(slim, regular * 1.25)
+
+    def test_sleepy_naps_sees_nothing_and_catches_nobody(self):
+        game = HeistGame(LEVELS[0], LAIBAH)
+        game.security.kinds = ["sleepy"]
+        naps = 0
+        for _tick in range(240):
+            game.grace = 99
+            game.step(ACTION_WAIT)
+            if game.security.is_napping(0):
+                naps += 1
+                self.assertEqual(game.security.guards[0].visible_tiles, set())
+                beside_guard(game)
+                self.assertFalse(game.security.guard_is_touching(game.thief.position, game.vault))
+                game.thief.x, game.thief.y = game.vault.start
+        self.assertEqual(naps, 64)                              # two naps of 32 ticks in 240 ticks
+
+    def test_an_alarm_keeps_the_sleepy_guard_awake(self):
+        _moves, game = self.walk("sleepy", ticks=240, alert=2)
+        self.assertFalse(game.security.is_napping(0))
+        moves_awake, _game = self.walk("sleepy", ticks=240, alert=2)
+        moves_dozing, _game = self.walk("sleepy", ticks=240, alert=0)
+        self.assertGreater(moves_awake, moves_dozing)
+
+    def test_nervous_calls_every_guard(self):
+        game = HeistGame(LEVELS[3], LAIBAH)                     # three guards
+        game.security.kinds = ["nervous", "regular", "regular"]
+        game.grace = 10 ** 6
+        guard = game.security.guards[0]
+        game.thief.x, game.thief.y = guard.x + guard.facing[0] * 2, guard.y + guard.facing[1] * 2
+        game.security.refresh_views(game.vault)
+        self.assertIn(game.thief.position, guard.visible_tiles)
+        game.step(ACTION_WAIT)
+        self.assertTrue(all(other.mode == MODE_CHASE for other in game.security.guards))
+        self.assertTrue(any(effect["kind"] == "backup" for effect in game.pop_effects()))
+
+    def test_veteran_sees_seven_tiles_and_slim_sees_four(self):
+        for kind, reach in (("veteran", 7), ("slim", 4), ("regular", 5)):
+            _moves, game = self.walk(kind, ticks=4)
+            guard = game.security.guards[0]
+            furthest = max(max(abs(x - guard.x), abs(y - guard.y)) for x, y in guard.visible_tiles)   # straight ahead
+            self.assertEqual(furthest, reach, kind)
+
+    def test_every_job_names_its_guards(self):
+        from heist.crew import GUARD_KINDS, GUARD_KINDS_BY_KEY
+        self.assertEqual(len(GUARD_KINDS), 6)
+        used = set()
+        for level in LEVELS:
+            self.assertEqual(len(level.guard_kinds), len(level.guard_routes), level.name)
+            for kind in level.guard_kinds:
+                self.assertIn(kind, GUARD_KINDS_BY_KEY)
+                used.add(kind)
+        self.assertEqual(used, set(GUARD_KINDS_BY_KEY))         # every kind appears somewhere
+
+
 class KeypadTests(unittest.TestCase):
     def setUp(self):
         self.level = LEVELS_BY_NUMBER[5]
@@ -1109,6 +1234,23 @@ class ScreenTests(unittest.TestCase):
                 box = part.get_bounding_rects()[0]
                 at_the_edge = box.left <= 0 or box.right >= image.get_width()
                 self.assertFalse(at_the_edge and part.count() < 0.05 * biggest, os.path.basename(path))
+
+    def test_vent_key_and_guards_screen(self):
+        from gui.product.screens import GuardsScreen
+        self.app.show_guards()
+        self.assertIsInstance(self.app.screen, GuardsScreen)
+        self.frames(6)
+        self.app.show_home()
+        self.assertIn("THE GUARDS", [button.label for button in self.app.screen.buttons])
+        self.app.play_job(3)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        screen.game.grace = 10 ** 6
+        one, other = LEVELS_BY_NUMBER[3].vents[0]
+        screen.game.thief.x, screen.game.thief.y = one
+        self.key(self.pygame.K_v)
+        self.assertEqual(screen.game.thief.position, other)
+        self.frames(6)
 
     def test_text_cache_stays_bounded(self):
         from gui.product import kit

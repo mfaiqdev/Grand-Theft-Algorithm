@@ -184,7 +184,8 @@ class Level:
     def __init__(self, number, name, paint, start, key, gold, gems, energy,
                  guards, cameras, zones, tagline, brief, teaches, intro=None,
                  unlocks=None, pin=None, learning_security=False, dark=False,
-                 rival=False, tutorial=(), power_cut=None, lock_puzzle="copy", lockdown=False):
+                 rival=False, tutorial=(), power_cut=None, lock_puzzle="copy", lockdown=False,
+                 vents=(), guard_kinds=()):
         self.number = number
         self.seed = SEED_BASE + number
         self.name = name
@@ -217,6 +218,13 @@ class Level:
         # Lockdown: while a guard is chasing during an alarm, security shuts the door the
         # thief opened.  It opens again by itself, and cannot be shut again for a while.
         self.lockdown = lockdown
+        # Vents: pairs of tiles joined by a crawl-way under the floor.  Both ends are
+        # always on the thief's side of the red lock, so a vent never skips the key.
+        self.vents = [tuple(map(tuple, pair)) for pair in vents]
+        # Which sort of guard walks each route (see GUARD_KINDS in crew.py).
+        kinds = list(guard_kinds)
+        self.guard_kinds = [kinds[index] if index < len(kinds) else "regular"
+                            for index in range(len(self.guard_routes))]
 
     def layout(self):
         """The rows in the letters environment/vault.py understands."""
@@ -261,7 +269,7 @@ LEVELS = [
                 "of the green door like you work here.",
           teaches="Moving, keys, loot and the exit",
           intro=["Pehla din. Pehli naukri.", "Pehla din. Pehli naukri. Technically."],
-          unlocks="smoke",
+          unlocks="smoke", guard_kinds=["heavy"],
           tutorial=[("start", "Move with WASD or the arrow keys. Or click a tile and let A* walk you there."),
                     ("moved", "The gold KEY opens the red lock. Press G to see the route."),
                     ("key_collected", "Got it. The tag on the key has a code. Walk into the red lock and type it."),
@@ -278,7 +286,7 @@ LEVELS = [
                 "and cross when it looks away.",
           teaches="Security cameras, your first gadget and load-shedding",
           intro=["Cameras. Great.", "Smile. Actually, don't."],
-          unlocks="mouse", power_cut=(64, 40, 160),
+          unlocks="mouse", power_cut=(64, 40, 160), vents=[((1, 14), (21, 13))], guard_kinds=["sleepy"],
           tutorial=[("start", "Purple beams are cameras. They turn every couple of seconds."),
                     ("moved", "Press 1 to pop SMOKE. Nobody can see you inside the cloud."),
                     ("power_out", "Load-shedding! Only guards, cameras and their beams show until the power is back."),
@@ -294,7 +302,8 @@ LEVELS = [
                 "suspicious, and suspicious guards walk faster.",
           teaches="Restricted zones and the alert meter",
           intro=["Authorised personnel only.", "I authorise myself."],
-          unlocks="jammer", lock_puzzle="reverse", lockdown=True,
+          unlocks="jammer", lock_puzzle="reverse", lockdown=True, vents=[((1, 14), (26, 14))],
+          guard_kinds=["regular", "nervous"],
           tutorial=[("start", "Red floor = restricted. Standing on it raises the alert meter."),
                     ("door_relocked", "Lockdown! The guards shut the door you opened. It opens again by itself in a few seconds."),
                     ("entered_restricted", "SUSPICIOUS: guards patrol faster until things calm down."),
@@ -310,7 +319,8 @@ LEVELS = [
                 "plan their chase with the same A* you use.",
           teaches="Chases, and guards that plan routes",
           intro=["Ammi thinks this is a night shift.", "Ammi ko bola hai night shift hai. Jhoot bhi nahi bola."],
-          unlocks="drink", power_cut=(40, 48, 144), lock_puzzle="reverse", lockdown=True),
+          unlocks="drink", power_cut=(40, 48, 144), lock_puzzle="reverse", lockdown=True,
+          vents=[((1, 14), (26, 14))], guard_kinds=["heavy", "slim", "nervous"]),
     Level(5, "Cold Cash", _L5, start=(24, 9), key=(26, 3), gold=[(4, 3)], gems=[(5, 1)],
           energy=[(14, 3), (7, 12)],
           guards=[[(2, 7), (25, 7), (25, 6), (2, 6)], [(8, 1), (16, 1), (16, 4), (8, 4)],
@@ -323,6 +333,7 @@ LEVELS = [
           teaches="Keypad locks: skip the key if you know your DSA",
           intro=["A keypad.", "Finally, a technical interview I can pass."],
           unlocks="id", power_cut=(56, 48, 152), lock_puzzle="sort", lockdown=True,
+          vents=[((9, 14), (26, 14))], guard_kinds=["veteran", "sleepy", "slim"],
           pin={"door": (2, 5), "clues": [
               ("Children a binary tree node may have, at most", 2),
               ("log2(8). No calculator, this is a robbery", 3),
@@ -341,6 +352,7 @@ LEVELS = [
           teaches="A building that learned to fight back",
           intro=["The security here is an AI.", "Of course it is. It took that job too."],
           unlocks="emp", learning_security=True, power_cut=(44, 48, 136), lock_puzzle="sort",
+          vents=[((6, 2), (26, 1))], guard_kinds=["nervous", "heavy", "veteran"],
           tutorial=[("start", "The Security AI is real: a trained Q-table picks its move every tick."),
                     ("door_relocked", "It locked the door behind you. Locks time out. Stay calm, or use the keycard.")]),
     Level(7, "Blackout", _L7, start=(2, 14), key=(8, 4), gold=[(22, 1)], gems=[(23, 3)],
@@ -355,6 +367,7 @@ LEVELS = [
           teaches="Darkness: navigate by torchlight and by algorithm",
           intro=["Power cut.", "Bijli gayi. For once, load-shedding is on my side."],
           unlocks="uv", dark=True, lock_puzzle="plus1", lockdown=True,
+          vents=[((8, 14), (26, 14))], guard_kinds=["slim", "sleepy", "heavy"],
           tutorial=[("start", "Lights out. Guards' torches still show. Press G to see the A* route in the dark.")]),
     Level(8, "The Last Cache", _L8, start=(14, 4), key=(25, 2), gold=[(10, 13)], gems=[(5, 12)],
           energy=[(2, 1), (22, 13), (15, 13)],
@@ -370,6 +383,7 @@ LEVELS = [
           teaches="Everything, and a rival who never sleeps",
           intro=["JOB APPLICATION 127 sends its regards.", "Regards returned. With interest."],
           unlocks="decoy", learning_security=True, rival=True, power_cut=(40, 56, 136), lock_puzzle="plus1",
+          vents=[((1, 1), (26, 14))], guard_kinds=["veteran", "slim", "nervous", "heavy"],
           pin={"door": (1, 8), "clues": [
               ("Stack push, push, pop. Items left", 1),
               ("Edges in a tree with 5 nodes", 4),
@@ -442,7 +456,9 @@ def daily_level(day=None):
                   brief="Today's vault was built by the seeded generator. Nobody designed "
                         "it, nobody has seen it, and the validator promises it can be done.",
                   teaches="A fresh vault from seed " + str(seed), power_cut=(48, 48, 144),
-                  lock_puzzle="reverse", lockdown=True)
+                  lock_puzzle="reverse", lockdown=True,
+                  guard_kinds=[("heavy", "slim", "sleepy", "nervous", "veteran")[(seed + index) % 5]
+                               for index in range(len(vault.guard_routes))])
     level.seed = seed
     level.daily = True
     return level

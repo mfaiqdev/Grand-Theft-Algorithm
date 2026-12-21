@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 524 tests: the 439 that existed and
-85 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 533 tests: the 439 that existed and
+94 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
@@ -276,6 +276,32 @@ directly.
 **Settings.** Master, music and effects volume, mute, screen shake,
 fullscreen, and reduced effects (no flashes, no pre-cut flicker, no pulsing
 beams). All are saved at once and applied at start-up.
+
+**Vents** (jobs 2 to 8). Two grates in each vault are joined under the floor.
+Stand on one and press `V` to come out of the other. It costs 2 energy and the
+vent then rests for 5 seconds. Both ends are always on the thief's side of the
+red lock (a test walks every job to check), so a vent can shorten a walk or
+shake off a chase but never skips the key. Guards cannot use them. The AI
+coach does not use them either: the agent was trained without vents.
+
+**Six kinds of guard** (Home > The Guards). The letter above a guard's head
+says which he is.
+
+| Guard | What is different |
+|---|---|
+| Guard Sahib | the original guard |
+| Bhari Bhai (heavy) | a third slower: he stands still on every third tick |
+| Tez Raftaar (slim) | a third faster: a second turn on every third tick; sees 4 tiles |
+| Neend Nawab (sleepy) | naps 4 seconds in every 15 on patrol; asleep he sees and catches nobody; an alarm keeps him awake |
+| Ghabra Gaya (nervous) | when he sees the thief he sends every other guard there |
+| Ustad Jee (veteran) | sees 7 tiles instead of 5 |
+
+The original `Guard` class is not edited. `HeistSecurity` calls its `update`
+more or less often, recomputes the beam at the guard's real range with the
+original `compute_visible_tiles`, and uses the original `send_to` for backup.
+The beam drawn on the floor is always the range that counts. With these
+guards in place the AI coach still clears all eight jobs with all three
+thieves.
 
 **Considered and deferred.**
 

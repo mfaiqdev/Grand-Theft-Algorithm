@@ -56,6 +56,15 @@ class _LabSecurity:
     def is_stunned(_index):
         return False
 
+    @staticmethod
+    def is_napping(_index):
+        return False
+
+    @staticmethod
+    def kind(_index):
+        from heist.crew import GUARD_KINDS_BY_KEY
+        return GUARD_KINDS_BY_KEY["regular"]
+
 
 class _LabGame:
     """The original Game, seen the way the campaign board expects a game to look."""

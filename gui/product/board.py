@@ -66,6 +66,16 @@ def tile_at(pixel):
     return (x, y) if 0 <= x < COLUMNS and 0 <= y < ROWS else None
 
 
+def guard_picture(name, kind, flip=False, height=GUARD_HEIGHT):
+    """A guard picture stretched for his build: the heavy one wider, the runner thin and tall."""
+    def build():
+        image = kit.picture(name, int(height * kind.tall), flip)
+        if kind.wide == 1.0:
+            return image
+        return pygame.transform.smoothscale(image, (int(image.get_width() * kind.wide), image.get_height()))
+    return kit.remember(("guard_build", name, kind.key, flip, height), build)
+
+
 def mix(a, b, t):
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
 
@@ -100,6 +110,14 @@ class Board:
             for x in range(COLUMNS):
                 if vault.grid[y][x] in (DOOR, LOCKED_DOOR, OPEN_DOOR):
                     self._draw_rail(image, vault, x, y)
+        for pair in getattr(self.level, "vents", ()):          # grates in the floor
+            for (vx, vy) in pair:
+                grate = pygame.Rect(vx * TILE + 4, vy * TILE + 4, TILE - 8, TILE - 8)
+                pygame.draw.rect(image, (44, 36, 56), grate, border_radius=6)
+                for slat in range(4):
+                    pygame.draw.rect(image, (112, 104, 128), (grate.x + 4, grate.y + 5 + slat * 7, grate.width - 8, 3),
+                                     border_radius=2)
+                pygame.draw.rect(image, kit.INK, grate, 3, border_radius=6)
         ex, ey = vault.exit_pos
         pad = pygame.Rect(ex * TILE + 3, ey * TILE + 3, TILE - 6, TILE - 6)
         pygame.draw.rect(image, (22, 70, 66), pad, border_radius=7)
@@ -223,6 +241,14 @@ class Board:
         elif kind == "decoy":
             self.ring(effect["at"], kit.BLUE, 300, 0.6)
             self.say("OVER HERE!", effect["at"], kit.BLUE)
+        elif kind == "vent":
+            for end in (effect["from"], effect["to"]):
+                self.burst(end, kit.CREAM, 10)
+                self.ring(end, kit.CREAM, 70, 0.4)
+            self.say("WHOOSH!", effect["to"], kit.CREAM)
+        elif kind == "backup":
+            self.ring(effect["at"], kit.PINK, 360, 0.7)
+            self.say("BACKUP! BACKUP!", effect["at"], kit.PINK, 22)
         elif kind == "pin_open":
             self.burst(effect["at"], kit.YELLOW, 16)
             self.say("CRACKED!", effect["at"], kit.GREEN)
@@ -426,17 +452,29 @@ class Board:
     def _guard_drawer(self, game, index, guard, feet, frame, time):
         who = ("guard", index)
         stunned = game.security.is_stunned(index)
+        napping = game.security.is_napping(index)
+        kind = game.security.kind(index)
         flip = not self.facing.get(who, guard.facing[0] >= 0)
         if stunned:
-            image = kit.picture(f"guard/dazed{int(time * 8) % 3}", GUARD_HEIGHT, flip)
+            image = guard_picture(f"guard/dazed{int(time * 8) % 3}", kind, flip)
         else:
-            image = kit.picture(f"guard/walk{frame if self.moving.get(who) else 0}", GUARD_HEIGHT, flip)
+            image = guard_picture(f"guard/walk{frame if self.moving.get(who) and not napping else 0}", kind, flip)
 
         def draw(surface):
             pygame.draw.ellipse(surface, (120, 76, 60), (feet[0] - 17, feet[1] - 6, 34, 11))
             surface.blit(image, image.get_rect(midbottom=feet))
-            top = (feet[0], feet[1] - GUARD_HEIGHT - 10)
-            if stunned:
+            top = (feet[0], feet[1] - image.get_height() - 10)
+            if kind.key != "regular":            # a badge says which sort of guard this is
+                spot = (feet[0] + 20, feet[1] - image.get_height() + 6)
+                pygame.draw.circle(surface, kit.INK, spot, 10)
+                pygame.draw.circle(surface, kind.colour, spot, 8)
+                kit.text(surface, kind.badge, 12, kit.INK, spot)
+            if napping:
+                for z in range(3):
+                    rise = (time * 0.8 + z * 0.33) % 1.0
+                    kit.text(surface, "Z", 14 + z * 4, kit.CREAM, (top[0] + 10 + z * 8, top[1] + 12 - rise * 26),
+                             family="comic", outline=kit.INK)
+            elif stunned:
                 for spin in range(3):
                     angle = time * 6 + spin * math.tau / 3
                     kit.star(surface, (top[0] + math.cos(angle) * 14, top[1] + 8 + math.sin(angle) * 5), 6, kit.YELLOW)

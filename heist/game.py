@@ -24,6 +24,10 @@ the reward numbers are all the original code.  It adds:
                       times.  Only the picture changes: the rules, the guards
                       and the cameras carry on exactly as before
     traits            Laibah is noticed later, Sarah tires slower
+    vents             pairs of grates joined under the floor: stand on one and
+                      press V to come out of the other
+    guard kinds       heavy guards are slower, slim ones faster, one naps, one
+                      calls everybody, one sees further (numbers in crew.py)
 
 HeistSecurity is the original SecuritySystem with two extra questions asked
 before a guard or camera is updated: "is this one switched off right now?" and
@@ -46,10 +50,10 @@ from environment.game import (
 )
 from environment.player import Thief
 from environment.security import (
-    SecuritySystem, MODE_CHASE, MODE_RETURN, manhattan_distance, _corner_is_open,
-    GUARD_VIEW_RANGE,
+    SecuritySystem, MODE_CHASE, MODE_RETURN, MODE_PATROL, manhattan_distance, _corner_is_open,
+    GUARD_VIEW_RANGE, compute_visible_tiles,
 )
-from heist.crew import GADGETS_BY_KEY
+from heist.crew import GADGETS_BY_KEY, GUARD_KINDS_BY_KEY
 
 LIVES = 3
 DAZE_TICKS = 20             # guards stand dazed after a capture (2.5 seconds)
@@ -66,6 +70,9 @@ EVENT_POWER_BACK = "power_back"
 POWER_WARNING_TICKS = 12    # the lights flicker this long before a power cut
 EVENT_LOCK_PUZZLE = "lock_puzzle"   # the thief reached the red lock with the key: ask the code
 CODE_DIGITS = 4
+VENT_COOLDOWN = 40          # ticks before the thief can crawl through a vent again (5 seconds)
+VENT_ENERGY = 2.0           # crawling is hard work
+NAP_OFFSET = 60             # the sleepy guard's first nap starts this many ticks into the job
 
 LOCK_PUZZLES = {            # name -> (what the lock asks for, how the answer is made from the code)
     "copy": ("Type the code from the key's tag.", lambda code: code),
@@ -97,6 +104,22 @@ class HeistSecurity(SecuritySystem):
         self.jam = 0                            # ticks the cameras are still off
         self.smoke = None                       # [centre, radius, ticks left]
         self.notice_range = None                # Laibah: guards notice her later
+        self.kinds = ["regular"] * len(self.guards)     # the sort of guard on each route
+        self.clock = 0                          # ticks this security system has run
+        self.calls = []                         # where a nervous guard just radioed for backup
+        self._alert = 0
+
+    def kind(self, index):
+        return GUARD_KINDS_BY_KEY[self.kinds[index] if index < len(self.kinds) else "regular"]
+
+    def is_napping(self, index):
+        """The sleepy guard dozes on patrol.  A chase or an alarm keeps him awake."""
+        nap = self.kind(index).nap
+        if not nap or self.stun[index] > 0:
+            return False
+        guard = self.guards[index]
+        return (guard.mode == MODE_PATROL and self._alert < 2
+                and (self.clock + NAP_OFFSET + index * 17) % nap[1] >= nap[1] - nap[0])
 
     # -- questions --------------------------------------------------------
     def is_stunned(self, index):
@@ -108,10 +131,13 @@ class HeistSecurity(SecuritySystem):
         centre, radius, _ticks = self.smoke
         return max(abs(tile[0] - centre[0]), abs(tile[1] - centre[1])) <= radius
 
-    def _noticed_by(self, guard, thief_pos):
-        if self.notice_range is None:
+    def _noticed_by(self, guard, thief_pos, kind=None):
+        limit = self.notice_range
+        if kind is not None and kind.sight is not None and kind.sight < GUARD_VIEW_RANGE:
+            limit = min(limit or kind.sight, kind.sight)        # the short-sighted runner
+        if limit is None:
             return True
-        return manhattan_distance(guard.position, thief_pos) <= self.notice_range
+        return manhattan_distance(guard.position, thief_pos) <= limit
 
     # -- one tick ---------------------------------------------------------
     def update(self, vault, thief_pos, alert_level, last_known_pos):
@@ -125,13 +151,40 @@ class HeistSecurity(SecuritySystem):
             if not hidden and thief_pos in camera.visible_tiles:
                 seen_by_camera = True
         seen_by_guard = False
+        self.clock += 1
+        self._alert = alert_level
         for index, guard in enumerate(self.guards):
-            if self.stun[index] > 0:
+            if self.stun[index] > 0 or self.is_napping(index):
                 guard.visible_tiles = set()
                 continue
-            visible = not hidden and self._noticed_by(guard, thief_pos)
-            if guard.update(vault, thief_pos if visible else NOWHERE, alert_level, last_known_pos):
-                seen_by_guard = True
+            kind = self.kind(index)
+            visible = not hidden and self._noticed_by(guard, thief_pos, kind)
+            where = thief_pos if visible else NOWHERE
+            turns = 1
+            if kind.rest_every and self.clock % kind.rest_every == 0:
+                turns = 0                       # the heavy guard catches his breath
+            elif kind.extra_every and self.clock % kind.extra_every == 0:
+                turns = 2                       # the runner gets a second turn
+            saw = False
+            if turns == 0 and where in guard.visible_tiles:
+                saw = True                      # standing still, he still looks
+                guard.send_to(thief_pos)
+            for _turn in range(turns):          # the ORIGINAL Guard.update, more or less often
+                saw = guard.update(vault, where, alert_level, last_known_pos) or saw
+            if kind.sight is not None:          # his beam is drawn at its real length
+                guard.visible_tiles = compute_visible_tiles(vault, guard.position, guard.facing, kind.sight)
+                if kind.sight > GUARD_VIEW_RANGE and visible and not saw and thief_pos in guard.visible_tiles:
+                    saw = True
+                    guard.send_to(thief_pos)
+            if saw and kind.calls_backup:
+                called = False
+                for other_index, other in enumerate(self.guards):
+                    if other is not guard and self.stun[other_index] == 0 and other.mode != MODE_CHASE:
+                        other.send_to(thief_pos)
+                        called = True
+                if called:
+                    self.calls.append(guard.position)
+            seen_by_guard = seen_by_guard or saw
         self._make_sure_someone_responds(alert_level, last_known_pos)
         self._count_down(vault)
         return seen_by_camera, seen_by_guard
@@ -151,7 +204,7 @@ class HeistSecurity(SecuritySystem):
     def guard_is_touching(self, thief_pos, vault=None):
         """Like the original, but a stunned guard cannot grab anyone."""
         for index, guard in enumerate(self.guards):
-            if self.stun[index] > 0:
+            if self.stun[index] > 0 or self.is_napping(index):
                 continue
             dx = abs(guard.x - thief_pos[0])
             dy = abs(guard.y - thief_pos[1])
@@ -202,6 +255,12 @@ class HeistGame(Game):
         self.thief = HeistThief(*self.vault.start, energy_scale=self.character.energy_scale)
         self.security = HeistSecurity(self.vault, enabled=self.with_security)
         self.security.notice_range = self.character.notice_range
+        self.security.kinds = list(self.level.guard_kinds)
+        self.vents = {}                     # tile -> the tile at the other end
+        for one, other in self.level.vents:
+            self.vents[one], self.vents[other] = other, one
+        self.vent_cooldown = 0
+        self.vents_used = 0
         self.lives = LIVES
         self.grace = 0
         self.checkpoint = None              # where the last capture happened
@@ -263,6 +322,8 @@ class HeistGame(Game):
             self.grace -= 1
         if self.move_cooldown > 0:
             self.move_cooldown -= 1
+        if self.vent_cooldown > 0:
+            self.vent_cooldown -= 1
         locked_before = len(self.vault.locked_doors)
         seen_before = self.seen_now
         dark_before = self.lights_out()
@@ -282,7 +343,28 @@ class HeistGame(Game):
             result[3]["events"].append(EVENT_DOOR_RELOCKED)
         if self.seen_now and not seen_before:
             self.times_seen += 1
+        for spot in self.security.calls:
+            self.effects.append({"kind": "backup", "at": spot})
+        self.security.calls = []
         return result
+
+    # -- vents ------------------------------------------------------------------
+    def vent_here(self):
+        """The tile at the other end of the vent the thief stands on, or None."""
+        return self.vents.get(self.thief.position)
+
+    def use_vent(self):
+        """Crawl through.  Returns True if the thief came out at the other end."""
+        target = self.vent_here()
+        if target is None or self.vent_cooldown > 0 or self.is_over():
+            return False
+        start = self.thief.position
+        self.thief.x, self.thief.y = target
+        self.thief.spend_energy(VENT_ENERGY)
+        self.vent_cooldown = VENT_COOLDOWN
+        self.vents_used += 1
+        self.effects.append({"kind": "vent", "from": start, "to": target})
+        return True
 
     def _lockdown_now(self):
         """Scripted jobs: shut the opened door while a guard chases during an alarm."""

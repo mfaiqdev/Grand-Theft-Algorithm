@@ -259,6 +259,8 @@ class PlayScreen:
             self.path = []
         elif key == pygame.K_q:
             self._signature()
+        elif key == pygame.K_v:
+            self._vent()
         elif key == pygame.K_e:
             self._open_keypad()
         elif pygame.K_1 <= key <= pygame.K_4:
@@ -301,6 +303,20 @@ class PlayScreen:
         else:
             audio.play("stun")
             self._show_effects()
+
+    def _vent(self):
+        game = self.game
+        if game.use_vent():
+            self.path = []
+            self.held = []
+            audio.play("whoosh")
+            self._show_effects()
+            self.say("Underground. Economy class.", 3.0)
+        elif game.vent_here() is not None:
+            self.say(f"The vent needs {game.vent_cooldown / 8.0:.0f} more seconds.", 2.0)
+            audio.play("door_denied")
+        else:
+            self.say("Stand on a vent grate first.", 2.0)
 
     def _gadget(self, slot):
         if self.coach or slot >= len(self.kit):
@@ -527,6 +543,8 @@ class PlayScreen:
                 self.tip("moved")
         self._show_effects()
         self._react(info["events"])
+        if game.vent_here() is not None and self.speech_time <= 0 and not self.coach and game.vent_cooldown == 0:
+            self.say("A vent! Press V to crawl to the other end.", 3.0)
         if self.rival is not None and not self.rival.is_over() and game.tick % RIVAL_PACE == 0:
             security = self.rival_security.choose_action(self.rival) if self.rival_security else None
             self.rival_ai.act(security)
@@ -780,7 +798,7 @@ class PlayScreen:
         rect = pygame.Rect(BOARD_X, y - 15, max(300, width), 30)
         kit.panel(surface, rect, kit.CREAM if self.speech_time > 0 else kit.PAPER, radius=10, drop=3, width=3)
         kit.text(surface, words, size, kit.INK, rect.center, family="bubble")
-        hint = "G GlassBrain   H risk map   T tech notes   P pause"
+        hint = ("V vent   " if self.level.vents else "") + "G GlassBrain   H risk map   T tech notes   P pause"
         if not self.trap_ok:
             kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
                      (BOARD_X + BOARD_W, y), "midright")
@@ -843,6 +861,11 @@ class PlayScreen:
                       line_gap=4, bold=False)
         pose = kit.picture(f"crew/{self.thief.key}_pose", 330)
         surface.blit(pose, pose.get_rect(midbottom=(card.right - 180, card.bottom - 70)))
+        duty = ", ".join(self.game.security.kind(index).name for index in range(len(self.game.security.guards)))
+        kit.text(surface, "ON DUTY" + ("   /   VENTS: YES" if self.level.vents else ""), 14, kit.RED,
+                 (card.right - 180, card.y + 36), family="comic")
+        for row, line in enumerate(kit.wrap(duty or "nobody", 14, 320)):
+            kit.text(surface, line, 14, kit.INK, (card.right - 180, card.y + 58 + row * 18))
         kit.text(surface, f"{self.thief.name}: {self.thief.move_name} (Q)", 16, kit.INK,
                  (card.right - 180, card.bottom - 52), family="comic")
         packed = ", ".join(GADGETS_BY_KEY[key].name for key in self.kit) or "no gadgets yet"

@@ -94,3 +94,53 @@ GADGETS = [
 ]
 GADGETS_BY_KEY = {gadget.key: gadget for gadget in GADGETS}
 STARTING_GADGETS = []                       # job 1 is played with the signature move only
+
+
+class GuardKind:
+    """One sort of guard.  heist/game.py (HeistSecurity) reads the numbers; the
+    original Guard class is not changed, it is only asked to move more or less often."""
+
+    def __init__(self, key, name, title, text, counter, badge, colour, wide=1.0, tall=1.0,
+                 rest_every=0, extra_every=0, sight=None, nap=None, calls_backup=False):
+        self.key = key
+        self.name = name
+        self.title = title
+        self.text = text                    # what he does, for the Guards screen
+        self.counter = counter              # how to get past him
+        self.badge = badge                  # one letter shown above his head
+        self.colour = colour
+        self.wide = wide                    # how the picture is stretched
+        self.tall = tall
+        self.rest_every = rest_every        # stands still on every Nth tick (0 = never): slower
+        self.extra_every = extra_every      # gets a second turn on every Nth tick (0 = never): faster
+        self.sight = sight                  # tiles he sees (None = the normal 5)
+        self.nap = nap                      # (ticks asleep, ticks from one nap to the next) or None
+        self.calls_backup = calls_backup
+
+
+GUARD_KINDS = [
+    GuardKind("regular", "Guard Sahib", "By the book",
+              "Walks his route, chases what he sees, goes home when he loses you.",
+              "Stay out of the yellow beam.", "G", (255, 222, 64)),
+    GuardKind("heavy", "Bhari Bhai", "Built like a vault door",
+              "Never says no to biryani. A third slower than the others, on patrol and in a chase.",
+              "Outrun him. Do not let him corner you: he fills a corridor.", "B", (244, 136, 60),
+              wide=1.28, rest_every=3),
+    GuardKind("slim", "Tez Raftaar", "Runs marathons for fun",
+              "A third faster than the others. All that running left him short-sighted: he sees 4 tiles, not 5.",
+              "Do not race him. Break his line of sight or stun him.", "T", (80, 170, 240),
+              wide=0.8, tall=1.06, extra_every=3, sight=4),
+    GuardKind("sleepy", "Neend Nawab", "Employee of the nap",
+              "Dozes off for 4 seconds, every 15 seconds. Asleep he sees nothing and catches nobody. An alarm wakes him.",
+              "Wait for the Zzz, then walk right past.", "Z", (150, 110, 220),
+              nap=(32, 120)),
+    GuardKind("nervous", "Ghabra Gaya", "First week on the job",
+              "The moment he sees you he radios every guard in the building, wherever they are.",
+              "Never let HIM be the one who spots you.", "!", (238, 96, 150),
+              calls_backup=True),
+    GuardKind("veteran", "Ustad Jee", "Thirty years of night shifts",
+              "Sees 7 tiles instead of 5. His beam is the long one.",
+              "Keep walls between you. Smoke still works.", "U", (226, 70, 76),
+              sight=7),
+]
+GUARD_KINDS_BY_KEY = {kind.key: kind for kind in GUARD_KINDS}

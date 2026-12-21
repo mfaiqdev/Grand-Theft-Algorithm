@@ -184,7 +184,7 @@ class Level:
     def __init__(self, number, name, paint, start, key, gold, gems, energy,
                  guards, cameras, zones, tagline, brief, teaches, intro=None,
                  unlocks=None, pin=None, learning_security=False, dark=False,
-                 rival=False, tutorial=()):
+                 rival=False, tutorial=(), power_cut=None):
         self.number = number
         self.seed = SEED_BASE + number
         self.name = name
@@ -207,6 +207,9 @@ class Level:
         self.dark = dark
         self.rival = rival
         self.tutorial = list(tutorial)      # [(trigger, text), ...] shown once in order
+        # Load-shedding: (first tick, ticks it lasts, ticks from one cut to the next), or None.
+        # During a cut the screen is dark except for guards, cameras and their beams.
+        self.power_cut = power_cut
 
     def layout(self):
         """The rows in the letters environment/vault.py understands."""
@@ -250,7 +253,7 @@ LEVELS = [
           brief="Find the gold key, open the red lock, take anything shiny and walk out "
                 "of the green door like you work here.",
           teaches="Moving, keys, loot and the exit",
-          intro=["First day on the job.", "Technically, first day on any job."],
+          intro=["Pehla din. Pehli naukri.", "Pehla din. Pehli naukri. Technically."],
           unlocks="smoke",
           tutorial=[("start", "Move with WASD or the arrow keys. Or click a tile and let A* walk you there."),
                     ("moved", "The gold KEY opens the red lock. Press G to see the route."),
@@ -295,9 +298,11 @@ LEVELS = [
           tagline="Three guards, one flask of chai, zero patience.",
           brief="Three guards work nights. When one sees you they all come, and they "
                 "plan their chase with the same A* you use.",
-          teaches="Chases, and guards that plan routes",
-          intro=["Ammi thinks this is a night shift.", "She is not wrong."],
-          unlocks="drink"),
+          teaches="Chases, guards that plan routes, and load-shedding",
+          intro=["Ammi thinks this is a night shift.", "Ammi ko bola hai night shift hai. Jhoot bhi nahi bola."],
+          unlocks="drink", power_cut=(110, 56, 300),
+          tutorial=[("power_out", "Load-shedding! Only guards, cameras and their beams show until the power is back."),
+                    ("power_back", "Bijli aa gayi. It will go again, so remember where the walls are.")]),
     Level(5, "Cold Cash", _L5, start=(24, 9), key=(26, 3), gold=[(4, 3)], gems=[(5, 1)],
           energy=[(14, 3), (7, 12)],
           guards=[[(2, 7), (25, 7), (25, 6), (2, 6)], [(8, 1), (16, 1), (16, 4), (8, 4)],
@@ -309,7 +314,7 @@ LEVELS = [
                 "press E and crack the keypad. It only asks things a CS graduate knows.",
           teaches="Keypad locks: skip the key if you know your DSA",
           intro=["A keypad.", "Finally, a technical interview I can pass."],
-          unlocks="id",
+          unlocks="id", power_cut=(150, 56, 330),
           pin={"door": (2, 5), "clues": [
               ("Children a binary tree node may have, at most", 2),
               ("log2(8). No calculator, this is a robbery", 3),
@@ -327,7 +332,7 @@ LEVELS = [
                 "behind you and sends guards where you were last seen.",
           teaches="A building that learned to fight back",
           intro=["The security here is an AI.", "Of course it is. It took that job too."],
-          unlocks="emp", learning_security=True,
+          unlocks="emp", learning_security=True, power_cut=(130, 64, 310),
           tutorial=[("start", "The Security AI is real: a trained Q-table picks its move every tick."),
                     ("door_relocked", "It locked the door behind you. Locks time out. Stay calm, or use the keycard.")]),
     Level(7, "Blackout", _L7, start=(2, 14), key=(8, 4), gold=[(22, 1)], gems=[(23, 3)],
@@ -340,7 +345,7 @@ LEVELS = [
           brief="Load-shedding. You see only what is near you, plus every torch and "
                 "camera beam. Press G: A* never needed the lights on.",
           teaches="Darkness: navigate by torchlight and by algorithm",
-          intro=["Power cut.", "For once, load-shedding is on my side."],
+          intro=["Power cut.", "Bijli gayi. For once, load-shedding is on my side."],
           unlocks=None, dark=True,
           tutorial=[("start", "Lights out. Guards' torches still show. Press G to see the A* route in the dark.")]),
     Level(8, "The Last Cache", _L8, start=(14, 4), key=(25, 2), gold=[(10, 13)], gems=[(5, 12)],
@@ -356,7 +361,7 @@ LEVELS = [
                 "own copy of the heist. Escape before it does.",
           teaches="Everything, and a rival who never sleeps",
           intro=["JOB APPLICATION 127 sends its regards.", "Regards returned. With interest."],
-          unlocks=None, learning_security=True, rival=True,
+          unlocks=None, learning_security=True, rival=True, power_cut=(120, 64, 280),
           pin={"door": (1, 8), "clues": [
               ("Stack push, push, pop. Items left", 1),
               ("Edges in a tree with 5 nodes", 4),
@@ -401,7 +406,16 @@ def daily_level(day=None):
     from environment.vault import DOOR, LOCKED_DOOR, EXIT
     day = day or datetime.date.today()
     seed = day.year * 10000 + day.month * 100 + day.day
-    vault = Vault(seed=seed)
+    vault = None
+    for _try in range(20):                      # a seed the generator cannot solve is skipped
+        try:
+            vault = Vault(seed=seed)
+            break
+        except Exception:
+            seed += 1000000
+    if vault is None:
+        vault = Vault(seed=101)
+        seed = 101
     paint = []
     for y, row in enumerate(vault.grid):
         letters = ""
@@ -419,7 +433,7 @@ def daily_level(day=None):
                   tagline=day.strftime("%d %B %Y") + ". A new vault every day, the same for everyone.",
                   brief="Today's vault was built by the seeded generator. Nobody designed "
                         "it, nobody has seen it, and the validator promises it can be done.",
-                  teaches="A fresh vault from seed " + str(seed))
+                  teaches="A fresh vault from seed " + str(seed), power_cut=(140, 56, 320))
     level.seed = seed
     level.daily = True
     return level

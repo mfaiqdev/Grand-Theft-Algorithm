@@ -75,7 +75,7 @@ layouts, menu mock-ups).
 | 1 | Payday | moving, key, lock, loot, exit; guided tips |
 | 2 | Paper Trail | cameras; first gadget (Smoke) |
 | 3 | Red Tape | restricted zones and the alert meter; Mouse |
-| 4 | The Night Shift | three guards and A* chases; Jammer |
+| 4 | The Night Shift | three guards, A* chases and load-shedding; Jammer |
 | 5 | Cold Cash | keypad lock with DSA riddles; Drink |
 | 6 | The Exchange | the trained Security AI runs the building; Keycard |
 | 7 | Blackout | darkness; EMP |
@@ -92,6 +92,15 @@ layouts, menu mock-ups).
 
   The third capture ends the job. Retry restarts the job from the beginning.
 * **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP.
+  A new gadget packs itself if a pocket is free; otherwise the kit is exactly
+  what was packed on the Toolkit screen.
+* **Power cuts** (jobs 4, 5, 6, 8 and the Daily Heist). At fixed ticks the
+  lights fail for 7 to 8 seconds, after a short flicker. The thief then sees
+  only itself, the guards with about two tiles of floor around them, the
+  cameras, and whatever the torch and camera beams fall on. `G` still draws
+  the route. Only the picture changes: a test plays the same moves with and
+  without the cut and compares guards, cameras and alert level tick by tick.
+  The times are in `heist/levels.py` (`power_cut=(first, length, every)`).
 * **Progress.** Jobs unlock in order, stars and best steps are kept, twelve
   trophies, gadgets unlock by finishing jobs.
 * **AI & DSA Lab.** The original Human vs AI, AI vs AI and Algorithm Race
@@ -156,11 +165,12 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 490 tests: the 439 that existed and
-51 new ones in `tests/test_heist.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 499 tests: the 439 that existed and
+60 new ones in `tests/test_heist.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
-keypad, save file, ratings, the coach on every job with every thief, and the
-screens headless).
+keypad, power cuts, save file, ratings, the coach on every job with every
+thief, and the screens headless). A random-input run over every campaign
+screen (28,000 frames) raised no error.
 
 ## 6. Known limitations
 
@@ -168,7 +178,10 @@ screens headless).
   group. Stun lengths and cooldowns are in `heist/crew.py`.
 * The picture is top-down with raised blocks and depth-sorted actors. It is
   not isometric.
-* The comic pages are pictures; their text cannot be edited in code.
+* The comic pages are pictures; their text cannot be edited in code. (The
+  caption on page 4 was repainted in the picture: "Doston, supply aa gayi.")
+* In the game the shortest-route number is called "shortest route"; in this
+  document and in the code it is "par".
 * Frame rate, sound and mouse feel were checked headless (screenshots and
   tests), not on a physical display.
 * The rival in job 8 is the coach's agent on its own copy of the job. It acts

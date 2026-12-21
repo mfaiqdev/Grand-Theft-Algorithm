@@ -13,8 +13,9 @@ The picture is built in layers, back to front:
                  a tile, so someone behind a block is partly hidden by it and
                  someone in front overlaps it.  That gives the room its depth.
     effects      smoke, stun stars, thrown shoes, the wind-up mouse, pop-up words
-    darkness     on a blackout job everything is dark except near the thief
-                 and inside torch and camera beams
+    darkness     on the Blackout job everything is dark except near the thief
+                 and inside torch and camera beams; in a power cut the thief
+                 sees only itself, the guards, the cameras and their beams
 
 Board never changes the game.  It only reads it.
 """
@@ -47,6 +48,12 @@ ITEM_ART = {ITEM_KEY: "props/key", ITEM_GOLD: "props/gold", ITEM_GEM: "props/gem
 SHOT_ART = {"laibah": ("props/heel", "THAK!"), "sarah": ("props/pin", "BONK!"), "faiq": ("props/gum", "POP!")}
 THIEF_HEIGHT = 56
 GUARD_HEIGHT = 60
+BEAM_CAMERA = (176, 112, 255)       # what a camera sees
+BEAM_GUARD = (255, 222, 64)         # a guard's torch
+BEAM_CHASE = (255, 72, 72)          # the torch of a guard that is chasing
+THIEF_GLOW = 46                     # in a power cut the thief only sees itself (pixels)
+GUARD_GLOW = 84                     # ...and about two tiles around every guard
+CAMERA_GLOW = 40
 
 
 def centre(tile):
@@ -224,11 +231,13 @@ class Board:
                 self.burst(effect["tile"], kit.YELLOW, 8)
 
     # -- drawing --------------------------------------------------------------------------
-    def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None):
+    def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None, power_cut=0.0):
+        """power_cut: 0 = lights on ... 1 = a power cut in full darkness."""
+        darkness = 1.0 if self.level.dark else power_cut
         surface.blit(self.floor, (BOARD_X, BOARD_Y))
         self._draw_locks(surface, game, time)
-        self._draw_beams(surface, game)
-        if route and not self.level.dark:
+        self._draw_beams(surface, game, time)
+        if route and darkness < 0.02:
             self._draw_route(surface, route, time)
         if cursor is not None:
             rect = pygame.Rect(BOARD_X + cursor[0] * TILE, BOARD_Y + cursor[1] * TILE, TILE, TILE)
@@ -241,8 +250,10 @@ class Board:
                 if row == y:
                     draw(surface)
         self._draw_smoke(surface, game, time)
-        if self.level.dark:
-            self._draw_darkness(surface, game, alpha)
+        if game.security.smoke is not None:         # keep "you are here" readable inside the cloud
+            self._marker(surface, self._place("thief", game.thief.position, alpha), time)
+        if darkness >= 0.02:
+            self._draw_darkness(surface, game, alpha, darkness, spotlight=self.level.dark)
             if route:                               # A* does not need the lights on
                 self._draw_route(surface, route, time)
         self._draw_effects(surface)
@@ -257,16 +268,30 @@ class Board:
             if self.level.pin and tuple(self.level.pin["door"]) == (x, y):
                 kit.text(surface, "PIN", 11, kit.CREAM, (rect.centerx, rect.y - 6), outline=kit.INK)
 
-    def _draw_beams(self, surface, game):
+    def _draw_beams(self, surface, game, time):
+        """What every camera and guard sees: a bright fill with a brighter rim."""
         veil = kit.remember("beam_layer", lambda: pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA))
         veil.fill((0, 0, 0, 0))
-        for camera in game.security.cameras:
-            for (x, y) in camera.visible_tiles:
-                pygame.draw.rect(veil, (140, 100, 230, 105), (x * TILE, y * TILE, TILE, TILE))
-        for index, guard in enumerate(game.security.guards):
-            colour = (240, 70, 70, 120) if guard.mode == MODE_CHASE else (255, 214, 80, 115)
-            for (x, y) in guard.visible_tiles:
-                pygame.draw.rect(veil, colour, (x * TILE, y * TILE, TILE, TILE))
+        pulse = int(14 * math.sin(time * 5))
+        groups = [(BEAM_CAMERA, camera.visible_tiles) for camera in game.security.cameras]
+        groups += [(BEAM_CHASE if guard.mode == MODE_CHASE else BEAM_GUARD, guard.visible_tiles)
+                   for guard in game.security.guards]
+        for colour, tiles in groups:
+            fill = colour + (150 + pulse,)
+            for (x, y) in tiles:
+                pygame.draw.rect(veil, fill, (x * TILE, y * TILE, TILE, TILE))
+        for colour, tiles in groups:
+            rim = tuple(min(255, part + 45) for part in colour) + (255,)
+            for (x, y) in tiles:
+                left, top, right, bottom = x * TILE, y * TILE, x * TILE + TILE - 1, y * TILE + TILE - 1
+                if (x, y - 1) not in tiles:
+                    pygame.draw.line(veil, rim, (left, top + 1), (right, top + 1), 3)
+                if (x, y + 1) not in tiles:
+                    pygame.draw.line(veil, rim, (left, bottom - 1), (right, bottom - 1), 3)
+                if (x - 1, y) not in tiles:
+                    pygame.draw.line(veil, rim, (left + 1, top), (left + 1, bottom), 3)
+                if (x + 1, y) not in tiles:
+                    pygame.draw.line(veil, rim, (right - 1, top), (right - 1, bottom), 3)
         surface.blit(veil, (BOARD_X, BOARD_Y))
 
     def _draw_route(self, surface, route, time):
@@ -319,10 +344,15 @@ class Board:
             pygame.draw.ellipse(surface, (120, 76, 60), (feet[0] - 15, feet[1] - 6, 30, 10))
             if not blink:
                 surface.blit(image, image.get_rect(midbottom=(feet[0], feet[1] + (0 if moving else int(math.sin(time * 4) * 1.5)))))
-            tip = (feet[0], feet[1] - THIEF_HEIGHT - 8 + int(math.sin(time * 5) * 2))
-            pygame.draw.polygon(surface, kit.INK, [(tip[0] - 8, tip[1] - 9), (tip[0] + 8, tip[1] - 9), (tip[0], tip[1] + 3)])
-            pygame.draw.polygon(surface, kit.WHITE, [(tip[0] - 5, tip[1] - 7), (tip[0] + 5, tip[1] - 7), (tip[0], tip[1])])
+            self._marker(surface, feet, time)
         return draw
+
+    @staticmethod
+    def _marker(surface, feet, time):
+        """The white arrow above the thief: "this one is you"."""
+        tip = (feet[0], feet[1] - THIEF_HEIGHT - 8 + int(math.sin(time * 5) * 2))
+        pygame.draw.polygon(surface, kit.INK, [(tip[0] - 8, tip[1] - 9), (tip[0] + 8, tip[1] - 9), (tip[0], tip[1] + 3)])
+        pygame.draw.polygon(surface, kit.WHITE, [(tip[0] - 5, tip[1] - 7), (tip[0] + 5, tip[1] - 7), (tip[0], tip[1])])
 
     def _rival_drawer(self, key, feet, frame):
         def build():
@@ -400,26 +430,48 @@ class Board:
         pygame.draw.circle(image, (255, 250, 252), (30, 30), 18)
         return image
 
-    def _draw_darkness(self, surface, game, alpha):
+    @staticmethod
+    def _lamp(radius):
+        """A round patch of light that is cut out of the darkness."""
+        def build():
+            lamp = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+            for ring in range(radius, 0, -3):
+                level = int(250 * (1 - ring / float(radius)) ** 0.7)
+                pygame.draw.circle(lamp, (0, 0, 0, level), (radius, radius), ring)
+            return lamp
+        return kit.remember(("lamp", radius), build)
+
+    def _draw_darkness(self, surface, game, alpha, amount, spotlight):
+        """
+        Cover the vault in darkness and cut the lights out of it.
+
+        spotlight=True   the Blackout job: the thief carries a light
+        spotlight=False  a power cut: the thief sees only itself, the guards
+                         with a little floor around them, the cameras, and
+                         whatever their beams fall on
+        'amount' fades the darkness in and out (0 = lights on, 1 = pitch dark).
+        """
         dark = kit.remember("dark_layer", lambda: pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA))
-        dark.fill((10, 8, 26, 236))
-        if self.light is None:
-            self.light = pygame.Surface((360, 360), pygame.SRCALPHA)
-            for radius in range(180, 0, -4):
-                level = int(236 * (1 - radius / 180.0) ** 0.7)
-                pygame.draw.circle(self.light, (0, 0, 0, level), (180, 180), radius)
-        feet = self._place("thief", game.thief.position, alpha)
-        dark.blit(self.light, (feet[0] - BOARD_X - 180, feet[1] - BOARD_Y - 200), special_flags=pygame.BLEND_RGBA_SUB)
+        dark.fill((8, 6, 22, int(253 * amount)))
+
+        def light(feet, radius, lift=20):
+            lamp = self._lamp(radius)
+            dark.blit(lamp, (feet[0] - BOARD_X - radius, feet[1] - BOARD_Y - radius - lift),
+                      special_flags=pygame.BLEND_RGBA_SUB)
+
+        light(self._place("thief", game.thief.position, alpha), 180 if spotlight else THIEF_GLOW)
         lit = set()
         for watcher in list(game.security.cameras) + list(game.security.guards):
             lit |= watcher.visible_tiles
         for (x, y) in lit:
-            dark.fill((0, 0, 0, 150), (x * TILE, y * TILE, TILE, TILE), special_flags=pygame.BLEND_RGBA_SUB)
-        for guard in game.security.guards:
-            dark.fill((0, 0, 0, 170), (guard.x * TILE - 4, guard.y * TILE - 24, TILE + 8, TILE + 28),
-                      special_flags=pygame.BLEND_RGBA_SUB)
-        ex, ey = game.vault.exit_pos
-        dark.fill((0, 0, 0, 120), (ex * TILE, ey * TILE, TILE, TILE), special_flags=pygame.BLEND_RGBA_SUB)
+            dark.fill((0, 0, 0, 205), (x * TILE, y * TILE, TILE, TILE), special_flags=pygame.BLEND_RGBA_SUB)
+        for index, guard in enumerate(game.security.guards):
+            light(self._place(("guard", index), guard.position, alpha), GUARD_GLOW)
+        for camera in game.security.cameras:
+            light(centre(camera.position), CAMERA_GLOW, lift=6)
+        if spotlight:
+            ex, ey = game.vault.exit_pos
+            dark.fill((0, 0, 0, 120), (ex * TILE, ey * TILE, TILE, TILE), special_flags=pygame.BLEND_RGBA_SUB)
         surface.blit(dark, (BOARD_X, BOARD_Y))
 
     def _draw_effects(self, surface):

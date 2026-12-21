@@ -32,7 +32,9 @@ from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
 from heist import rating, writing
 from heist.coach import Coach, coach_available
 from heist.crew import CREW_BY_KEY, GADGETS_BY_KEY
-from heist.game import HeistGame, LIVES, EVENT_LIFE_LOST, EVENT_DOOR_RELOCKED
+from heist.game import (
+    HeistGame, LIVES, EVENT_LIFE_LOST, EVENT_DOOR_RELOCKED, EVENT_POWER_OUT, EVENT_POWER_BACK,
+)
 from heist.levels import LEVELS, LEVELS_BY_NUMBER
 from heist.progress import earned_achievements, ACHIEVEMENT_NAMES
 
@@ -53,13 +55,16 @@ EVENT_SOUNDS = {
     rules.EVENT_DOOR_LOCKED: "door_denied", rules.EVENT_ENTERED_RESTRICTED: "restricted",
     rules.EVENT_SPOTTED_BY_GUARD: "spotted_guard", rules.EVENT_SPOTTED_BY_CAMERA: "spotted_camera",
     rules.EVENT_NEED_LOOT: "door_denied", EVENT_DOOR_RELOCKED: "door_relock",
+    EVENT_POWER_OUT: "power_down", EVENT_POWER_BACK: "power_up",
 }
 EVENT_WORDS = {
     rules.EVENT_KEY_COLLECTED: ("KEY!", kit.YELLOW), rules.EVENT_LOOT_COLLECTED: ("KA-CHING!", kit.YELLOW),
     rules.EVENT_ENERGY_COLLECTED: ("+25", kit.GREEN), rules.EVENT_DOOR_UNLOCKED: ("CLICK!", kit.GREEN),
     rules.EVENT_DOOR_LOCKED: ("LOCKED", kit.RED), rules.EVENT_NEED_LOOT: ("NO LOOT, NO EXIT", kit.RED),
     rules.EVENT_SPOTTED_BY_GUARD: ("OYE!", kit.RED), rules.EVENT_SPOTTED_BY_CAMERA: ("SPOTTED!", kit.PURPLE),
+    EVENT_POWER_OUT: ("BIJLI GAYI!", kit.YELLOW), EVENT_POWER_BACK: ("BIJLI AA GAYI!", kit.MINT),
 }
+DARK_FADE = 3.0             # how fast the lights go out and come back (per second)
 GADGET_SOUNDS = {"smoke": "smoke", "mouse": "squeak", "jammer": "jam", "drink": "gulp",
                  "id": "beep_ok", "emp": "zap"}
 ALERT_WORDS = ["ALL QUIET", "SUSPICIOUS", "ALARM!"]
@@ -102,7 +107,9 @@ class PlayScreen:
         self.route = None
         self.speech = ""
         self.speech_time = 0.0
-        self.tips = list(level.tutorial)
+        # Tips are for a first visit: a job that was already cleared plays without them.
+        self.tips = [] if app.progress.is_cleared(level.number) else list(level.tutorial)
+        self.dark_amount = 0.0      # 0 = lights on, 1 = a power cut in full darkness
         self.moved = False
         self.pin_text = ""
         self.pin_shake = 0.0
@@ -126,9 +133,7 @@ class PlayScreen:
         for index, (wanted, words) in enumerate(self.tips):
             if wanted == trigger:
                 del self.tips[index]
-                key = f"{self.level.number}:{wanted}:{index}"
                 self.say(words, 7.0)
-                self.app.progress.mark_tip(key)
                 return True
         return False
 
@@ -372,14 +377,28 @@ class PlayScreen:
             if self.phase_time >= CAPTURE_TIME:
                 self.phase = "play"
                 self.clock = 0.0
-                self.say("Guards are dazed. Move!", 3.0)
+                self.say("Guards behosh hain. Bhaago!", 3.0)
             return
+        self._update_lights(dt)
         if self.phase != "play":
             return
         self.clock += dt
         while self.clock >= TICK and self.phase == "play":
             self.clock -= TICK
             self._tick()
+
+    def _update_lights(self, dt):
+        """Fade into and out of a power cut; the lights flicker just before one."""
+        game = self.game
+        if game.lights_out() and not game.is_over():
+            target = 1.0
+        elif game.lights_warning() and self.phase == "play":
+            target = 0.55 if int(self.time * 16) % 3 == 0 else 0.0
+            self.dark_amount = target
+        else:
+            target = 0.0
+        step = DARK_FADE * dt
+        self.dark_amount += max(-step, min(step, target - self.dark_amount))
 
     def _next_action(self):
         if self.held:
@@ -405,7 +424,8 @@ class PlayScreen:
             _state, _reward, _done, info = game.step(self._next_action(), security_action)
         if self.path and game.thief.position == self.path[0]:
             self.path.pop(0)
-        elif self.path and game.thief.position == before:
+        elif self.path and game.thief.position == before \
+                and rules.EVENT_DOOR_UNLOCKED not in info["events"]:
             self.path = []                      # a wall, a lock or a guard got in the way
         if game.thief.position != before:
             audio.step(0.5)
@@ -425,7 +445,9 @@ class PlayScreen:
             self.last_alert = game.alert_level
         audio.set_tension(game.alert_level)
         if game.tick % 4 == 0:
-            self.trap_ok = self.trap.can_finish(game.get_state())
+            state = game.get_state()            # the detector counts full-price steps, so
+            state["thief"]["energy"] = min(100.0, game.thief.energy / self.thief.energy_scale)
+            self.trap_ok = self.trap.can_finish(state)      # Sarah's cheaper steps are scaled in
         self.route = self._plan_route() if (self.show_route or self.tech) else None
         if game.is_over():
             self._finish()
@@ -441,6 +463,12 @@ class PlayScreen:
             if event in (rules.EVENT_KEY_COLLECTED, rules.EVENT_LOOT_COLLECTED, rules.EVENT_ENERGY_COLLECTED):
                 self.board.burst(position, kit.YELLOW)
             self.tip(event)
+            if event == EVENT_POWER_OUT and self.speech_time < 6.0:
+                self.say(writing.pick(writing.POWER_OUT_LINES), 5.0)
+            elif event == EVENT_POWER_BACK and self.speech_time < 6.0:
+                self.say(writing.pick(writing.POWER_BACK_LINES), 3.0)
+            if event == rules.EVENT_DOOR_LOCKED and self.game.pin_door_in_reach() and not self.coach:
+                self.say("Taala. No key? Press E and crack the keypad.", 4.0)
             if event == EVENT_DOOR_RELOCKED and self.security_ai:
                 self.say("Security AI: LOCK DOOR. It learned that one in training.", 4.0)
             if event == EVENT_LIFE_LOST:
@@ -503,7 +531,7 @@ class PlayScreen:
         alpha = self.clock / TICK if self.phase == "play" else 1.0
         cursor = self.cursor if self.phase == "play" and not self.coach else None
         self.board.draw(surface, game, alpha, self.time, self.route if self.show_route else None,
-                        self.rival, cursor)
+                        self.rival, cursor, self.dark_amount)
         self._draw_top(surface)
         self._draw_left(surface)
         self._draw_right(surface)
@@ -533,7 +561,12 @@ class PlayScreen:
         number = "DAILY" if getattr(self.level, "daily", False) else f"{self.level.number:02d}"
         kit.text(surface, f"{number}  /  {self.level.name.upper()}", 24, kit.YELLOW,
                  (BOARD_X + 4, 20), "midleft", family="comic")
-        kit.text(surface, self.objective(), 22, kit.CREAM, (WINDOW_WIDTH // 2, 20), family="comic")
+        if game.lights_out() and self.phase in ("play", "capture"):
+            seconds = game.power_ticks_left() / 8.0
+            kit.text(surface, f"BIJLI GAYI!   POWER BACK IN {seconds:.0f}s", 22, kit.YELLOW,
+                     (WINDOW_WIDTH // 2, 20), family="comic")
+        else:
+            kit.text(surface, self.objective(), 22, kit.CREAM, (WINDOW_WIDTH // 2, 20), family="comic")
         colour = ALERT_COLOURS[game.alert_level]
         if game.alert_level == 2 and int(self.time * 6) % 2:
             colour = kit.CREAM
@@ -562,7 +595,7 @@ class PlayScreen:
             state = "OUT!" if self.rival_steps else ("BUSTED" if self.rival.is_over() else "ROBBING")
             kit.text(surface, state, 14, kit.CREAM, (x, 498), family="comic")
         if self.show_route and self.route:
-            kit.text(surface, "A* ROUTE", 12, kit.MINT, (x, 560), family="comic")
+            kit.text(surface, "ROUTE", 12, kit.MINT, (x, 560), family="comic")
             kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.MINT, (x, 578), family="comic")
 
     def _slot_rects(self):
@@ -646,7 +679,7 @@ class PlayScreen:
         y = kit.paragraph(surface, self.level.brief, 19, kit.INK, (card.x + 42, card.y + 182, 560, 200), line_gap=8)
         kit.text(surface, "NEW:  " + self.level.teaches, 18, kit.TEAL, (card.x + 42, y + 18), "midleft")
         par = rating.par_steps(self.level)
-        kit.text(surface, f"A* par: {par} steps", 16, kit.PLUM, (card.x + 42, y + 48), "midleft")
+        kit.text(surface, f"Shortest possible route: {par} steps", 16, kit.PLUM, (card.x + 42, y + 48), "midleft")
         note = pygame.Rect(card.x + 40, card.bottom - 190, 570, 120)
         kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
         kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 20), "midleft")
@@ -715,7 +748,8 @@ class PlayScreen:
             surface.blit(guard, guard.get_rect(midbottom=(left + 150, card.bottom - 40)))
             x = card.centerx + 150
             name, comment = summary["grade"]
-            kit.text(surface, f"{summary['steps']} steps   /   A* par {summary['par']}", 22, kit.INK, (x, card.y + 186), family="comic")
+            kit.text(surface, f"You took {summary['steps']} steps   /   shortest route is {summary['par']}", 22,
+                     kit.INK, (x, card.y + 186), family="comic")
             kit.text(surface, f"ROUTE GRADE:  {name}", 24, kit.TEAL, (x, card.y + 218), family="comic")
             kit.text(surface, comment, 16, kit.PLUM, (x, card.y + 244), family="bubble")
             facts = [f"Lives left {summary['lives']} / {LIVES}", f"Spotted {summary['times_seen']}x"]

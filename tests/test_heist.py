@@ -28,7 +28,10 @@ from environment.vault_validator import find_problems
 from heist import rating
 from heist.coach import Coach
 from heist.crew import CREW, CREW_BY_KEY, GADGETS
-from heist.game import HeistGame, LIVES, DAZE_TICKS, EVENT_LIFE_LOST
+from heist.game import (
+    HeistGame, LIVES, DAZE_TICKS, EVENT_LIFE_LOST, EVENT_POWER_OUT, EVENT_POWER_BACK,
+    POWER_WARNING_TICKS,
+)
 from heist.levels import LEVELS, LEVELS_BY_NUMBER, daily_level, install
 from heist.progress import Progress, earned_achievements, ACHIEVEMENTS
 
@@ -323,6 +326,59 @@ class KeypadTests(unittest.TestCase):
         self.assertFalse(self.game.try_pin(self.level.pin_code))
 
 
+class PowerCutTests(unittest.TestCase):
+    def test_lights_go_out_and_come_back_on_schedule(self):
+        level = LEVELS_BY_NUMBER[4]
+        first, length, every = level.power_cut
+        game = HeistGame(level, LAIBAH)
+        seen = []
+        for _tick in range(first + every + length + 5):
+            game.grace = 99                                     # keep the thief alive: only the clock matters
+            _state, _reward, _done, info = game.step(ACTION_WAIT)
+            for event in info["events"]:
+                if event in (EVENT_POWER_OUT, EVENT_POWER_BACK):
+                    seen.append((game.tick, event))
+        self.assertEqual(seen, [(first, EVENT_POWER_OUT), (first + length, EVENT_POWER_BACK),
+                                (first + every, EVENT_POWER_OUT), (first + every + length, EVENT_POWER_BACK)])
+
+    def test_warning_and_countdown(self):
+        level = LEVELS_BY_NUMBER[4]
+        first, length, _every = level.power_cut
+        game = HeistGame(level, LAIBAH)
+        game.tick = first - POWER_WARNING_TICKS - 1
+        self.assertFalse(game.lights_warning() or game.lights_out())
+        game.tick = first - 3
+        self.assertTrue(game.lights_warning())
+        game.tick = first + 10
+        self.assertTrue(game.lights_out())
+        self.assertEqual(game.power_ticks_left(), length - 10)
+        game.tick = first + length
+        self.assertFalse(game.lights_out())
+
+    def test_a_power_cut_changes_no_rule(self):
+        """The same moves give the same game with and without a power cut."""
+        level = LEVELS_BY_NUMBER[4]
+        with_cut, without = HeistGame(level, LAIBAH), HeistGame(level, LAIBAH)
+        saved, level.power_cut = level.power_cut, None
+        try:
+            for _tick in range(200):
+                with_cut_state = None
+                level.power_cut = saved
+                a = with_cut.step(ACTION_WAIT)[0]
+                level.power_cut = None
+                b = without.step(ACTION_WAIT)[0]
+                self.assertEqual((a["guards"], a["cameras"], a["alert_level"], a["status"]),
+                                 (b["guards"], b["cameras"], b["alert_level"], b["status"]))
+        finally:
+            level.power_cut = saved
+
+    def test_tutorial_jobs_and_blackout_have_no_power_cut(self):
+        for number in (1, 2, 3, 7):
+            self.assertIsNone(LEVELS_BY_NUMBER[number].power_cut)
+        for number in (4, 5, 6, 8):
+            self.assertIsNotNone(LEVELS_BY_NUMBER[number].power_cut)
+
+
 class CoachTests(unittest.TestCase):
     @unittest.skipUnless(MODEL_PATH.is_file(), "no trained thief model")
     def test_the_trained_thief_finishes_every_job_with_every_thief(self):
@@ -397,14 +453,31 @@ class ProgressTests(unittest.TestCase):
         progress.record_fail(1)
         self.assertTrue(Progress(self.path).help_offered(1))
 
-    def test_kit_respects_the_pockets(self):
+    def test_kit_is_exactly_what_was_packed(self):
         progress = Progress(self.path)
         progress.gadgets = ["smoke", "mouse", "jammer", "drink"]
-        self.assertEqual(len(progress.packed_kit(LAIBAH)), 3)
-        self.assertEqual(len(progress.packed_kit(FAIQ)), 4)
+        self.assertEqual(progress.packed_kit(LAIBAH), [])         # nothing packs itself behind your back
         for key in ("smoke", "mouse", "jammer", "drink"):
             progress.toggle_gadget(key, 3)
         self.assertEqual(progress.kit, ["smoke", "mouse", "jammer"])
+        self.assertEqual(progress.packed_kit(LAIBAH), ["smoke", "mouse", "jammer"])
+        progress.toggle_gadget("mouse", 3)
+        self.assertEqual(progress.packed_kit(FAIQ), ["smoke", "jammer"])
+
+    def test_a_new_gadget_packs_itself_only_into_a_free_pocket(self):
+        progress = Progress(self.path)                           # Laibah: three pockets
+        for number in (1, 2, 3, 4):
+            progress.record_clear(number, 1, 100)
+        self.assertEqual(progress.gadgets, ["smoke", "mouse", "jammer", "drink"])
+        self.assertEqual(progress.kit, ["smoke", "mouse", "jammer"])
+        self.assertEqual(Progress(self.path).kit, ["smoke", "mouse", "jammer"])
+
+    def test_nonsense_values_in_the_file_start_a_new_career(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write('{"thief": "sarah", "jobs": {"1": {"stars": "many"}}, "fails": {"1": "x"}}')
+        progress = Progress(self.path)
+        self.assertEqual(progress.cleared_count(), 0)
+        self.assertEqual(progress.thief, "laibah")
 
     def test_achievements(self):
         progress = Progress(self.path)
@@ -544,6 +617,39 @@ class ScreenTests(unittest.TestCase):
         self.key(self.pygame.K_RETURN)
         self.assertTrue(screen.game.pin_opened)
         self.assertEqual(screen.phase, "play")
+
+    def test_power_cut_darkens_the_screen_and_lifts_again(self):
+        self.app.play_job(4)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        first, length, _every = LEVELS_BY_NUMBER[4].power_cut
+        screen.game.grace = 10 ** 6                             # nobody interrupts the test
+        screen.game.tick = first - 1
+        self.frames(30)
+        self.assertTrue(screen.game.lights_out())
+        self.assertGreater(screen.dark_amount, 0.9)
+        screen.game.tick = first + length + 1
+        self.frames(30)
+        self.assertLess(screen.dark_amount, 0.05)
+
+    def test_click_route_continues_through_a_door_it_unlocks(self):
+        from gui.product.board import centre
+        self.app.play_job(1)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        game = screen.game
+        game.grace = 10 ** 6
+        game.thief.has_key = True
+        game.thief.x, game.thief.y = 11, 6                      # in the hallway, above the red lock
+        self.app.handle_event(self.pygame.event.Event(self.pygame.MOUSEBUTTONDOWN, button=1, pos=centre((11, 10))))
+        self.frames(40)
+        self.assertEqual(game.thief.position, (11, 10))
+
+    def test_text_cache_stays_bounded(self):
+        from gui.product import kit
+        for number in range(kit.TEXT_LIMIT + 200):
+            kit.text(None, f"tick {number}", 12, kit.CREAM, (0, 0))
+        self.assertLessEqual(len(kit._texts), kit.TEXT_LIMIT)
 
     def test_daily_heist_and_dark_job_draw(self):
         self.app.show_daily()

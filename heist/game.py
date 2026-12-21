@@ -11,6 +11,9 @@ the reward numbers are all the original code.  It adds:
     signature moves   a stun on a cooldown, different for each thief
     gadgets           smoke, mouse, jammer, drink, keycard, EMP (one use each)
     keypad locks      some red locks also open with a PIN
+    power cuts        on some jobs the lights fail for a few seconds at fixed
+                      times.  Only the picture changes: the rules, the guards
+                      and the cameras carry on exactly as before
     traits            Laibah is noticed later, Sarah tires slower
 
 HeistSecurity is the original SecuritySystem with two extra questions asked
@@ -47,6 +50,9 @@ EVENT_LIFE_LOST = "life_lost"
 EVENT_DOOR_RELOCKED = "door_relocked"
 EVENT_PIN_OPENED = "pin_opened"
 EVENT_PIN_WRONG = "pin_wrong"
+EVENT_POWER_OUT = "power_out"
+EVENT_POWER_BACK = "power_back"
+POWER_WARNING_TICKS = 12    # the lights flicker this long before a power cut
 
 
 class HeistThief(Thief):
@@ -193,6 +199,34 @@ class HeistGame(Game):
         state["lives"] = getattr(self, "lives", LIVES)
         return state
 
+    # -- power cuts -----------------------------------------------------------
+    def _power_phase(self):
+        """(ticks since the current cut began, or None when the power is on; ticks until the next cut)."""
+        cut = self.level.power_cut
+        if not cut:
+            return None, None
+        first, length, every = cut
+        since = self.tick - first
+        if since < 0:
+            return None, -since
+        phase = since % every
+        if phase < length:
+            return phase, 0
+        return None, every - phase
+
+    def lights_out(self):
+        return self._power_phase()[0] is not None
+
+    def lights_warning(self):
+        """True shortly before a cut: the lights flicker."""
+        phase, until = self._power_phase()
+        return phase is None and until is not None and until <= POWER_WARNING_TICKS
+
+    def power_ticks_left(self):
+        """Ticks until the power returns (0 when it is on)."""
+        phase, _until = self._power_phase()
+        return 0 if phase is None else self.level.power_cut[1] - phase
+
     # -- one tick -----------------------------------------------------------
     def step(self, action, security_action=None):
         if self.grace > 0:
@@ -201,7 +235,12 @@ class HeistGame(Game):
             self.move_cooldown -= 1
         locked_before = len(self.vault.locked_doors)
         seen_before = self.seen_now
+        dark_before = self.lights_out()
         result = super().step(action, security_action)
+        if self.lights_out() != dark_before:
+            event = EVENT_POWER_BACK if dark_before else EVENT_POWER_OUT
+            self.events.append(event)
+            result[3]["events"].append(event)
         if len(self.vault.locked_doors) > locked_before and EVENT_DOOR_RELOCKED not in self.events:
             self.events.append(EVENT_DOOR_RELOCKED)
             result[3]["events"].append(EVENT_DOOR_RELOCKED)

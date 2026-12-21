@@ -148,7 +148,7 @@ The coach is `ai.controllers.LearnedThiefController` with the saved Q-table,
 when a guard is in reach and chasing or within 3 tiles. No model was retrained
 and `ai/models/` is unchanged.
 
-Measured by `tests/test_heist.py` (deterministic, 24 runs):
+Measured by `tests/test_the_campaign.py` (deterministic, 24 runs):
 
 | | Plain original `Game`, 1 life | Campaign rules, 3 lives, no coach rule | With the coach |
 |---|---|---|---|
@@ -167,12 +167,18 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 499 tests: the 439 that existed and
-60 new ones in `tests/test_heist.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 500 tests: the 439 that existed and
+61 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
 screen (28,000 frames) raised no error.
+
+The campaign tests are named so that they run after `tests/test_ml.py`. That
+test starts worker processes with `multiprocessing`, and twice a full run
+stalled there while the campaign tests ran just before it. With the new order
+three full runs in a row finished normally. If a run ever hangs at that
+point, stop it and run it again.
 
 ## 6. Known limitations
 

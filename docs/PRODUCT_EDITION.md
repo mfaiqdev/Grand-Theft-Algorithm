@@ -1,0 +1,178 @@
+# Cache Me If You Can: the campaign edition
+
+This document describes the campaign that was built on top of the original
+DSA + AI project: what was studied, what was added, how it is wired to the
+existing code, and what was measured.
+
+Run it exactly as before:
+
+```
+pip install -r requirements.txt
+python main.py
+```
+
+No new dependency was added. The save file is `save_game.json` next to
+`main.py` (not in git).
+
+## 1. Design assessment
+
+**What the project already did well.** Real algorithms behind every moving
+part: own Queue / Stack / MinHeap, four searches on one interface, guards that
+chase with A*, a learning thief and a learning security side, a seeded vault
+generator with a validator, and a Trap Detector.
+
+**Why it felt like a demonstration.** You chose a "mode", not a mission. There
+was no character, no reason to play twice, no way to recover from one mistake,
+nothing to unlock, and the algorithms were shown as panels instead of being
+something the player uses.
+
+**What was studied.** Reviews and store pages of recent top-down heist and
+stealth games (Monaco 2 and its critic round-ups, 2025), and several
+"best stealth games" lists for 2026, plus the reference art pack supplied by
+the team (comic story, three crew members, toolkit animations, ten vault
+layouts, menu mock-ups).
+
+**What was learned.**
+
+* The chase is part of the fun. Reviewers praise heists that go wrong and can
+  be rescued; generous checkpoints are seen as a strength, not a weakness.
+* Good stealth shows its rules: sight lines, alert state and risk must be
+  readable at a glance.
+* Character classes with one clear job each give replay value cheaply.
+* Short sessions and visible ratings bring players back.
+* Stealth games are almost always grim. A funny one is rare.
+
+**Opportunities taken.**
+
+| Idea | Kind | Why it fits this project |
+|---|---|---|
+| Three lives, carry on from the capture tile | market standard | makes failure recoverable |
+| Beams drawn from the real `visible_tiles` sets | market standard | what you see is exactly the rule |
+| Three thieves with a trait and a signature move | market inspired | cheap variety, no change to the rules |
+| Six gadgets unlocked job by job | market inspired | a reason to continue |
+| Stars, route grade, trophies, save file | market standard | a reason to replay |
+| **Par is computed by the project's A*** | original | the academic core becomes the scoreboard |
+| **"Need a hand?": the trained Thief AI plays your job, you can take over** | original | reinforcement learning as a feature |
+| **A building run by the trained Security AI** (jobs 6 and 8) | original | the second agent becomes a level mechanic |
+| **The rival: "the AI that got your job" robs the same vault in parallel** (job 8) | original | ties the story joke to the real agent |
+| **Keypad locks that ask DSA questions** | original | humour for the audience this game has |
+| **Click to walk with A*, press G for the live route** | original | players use A* without being taught it |
+| **Daily Heist from the seeded generator** | original | endless content with no server |
+| Rejection e-mails on every briefing and game-over card | original | the story continues between jobs |
+
+## 2. What is in the game now
+
+* **Story.** "The Career Plan", a ten-page comic with its own soundtrack,
+  plays on first launch and from the home screen.
+* **Crew.** Laibah "The Silent Compiler" (guards notice her later; Heel Toss),
+  Sarah "The Bug Bounty Bandit" (25 % less energy per step; Rolling Thunder
+  stuns everyone nearby), Faiq "The Unemployed Engineer" (four gadget pockets;
+  long-range Bubble Trouble).
+* **Eight jobs**, each with something new:
+
+| # | Job | New |
+|---|---|---|
+| 1 | Payday | moving, key, lock, loot, exit; guided tips |
+| 2 | Paper Trail | cameras; first gadget (Smoke) |
+| 3 | Red Tape | restricted zones and the alert meter; Mouse |
+| 4 | The Night Shift | three guards and A* chases; Jammer |
+| 5 | Cold Cash | keypad lock with DSA riddles; Drink |
+| 6 | The Exchange | the trained Security AI runs the building; Keycard |
+| 7 | Blackout | darkness; EMP |
+| 8 | The Last Cache | Security AI + keypad + the rival Thief AI |
+
+* **Lives and checkpoints** (rules in `heist/game.py`):
+
+| Kept after a capture | Reset after a capture |
+|---|---|
+| position (the checkpoint is the capture tile) | alert level (back to CALM) and the last sighting |
+| key, loot, opened doors, collected items | every chase: guards walk home |
+| gadget charges, step count | guards are dazed for 20 ticks (2.5 s) |
+| energy (topped up to 25 if lower) | the thief cannot be caught for 10 ticks |
+
+  The third capture ends the job. Retry restarts the job from the beginning.
+* **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP.
+* **Progress.** Jobs unlock in order, stars and best steps are kept, twelve
+  trophies, gadgets unlock by finishing jobs.
+* **AI & DSA Lab.** The original Human vs AI, AI vs AI and Algorithm Race
+  screens, unchanged. Campaign maps can be raced there by typing their seed
+  (900001 to 900008). In a job, `T` opens the tech notes and `G` the A* route.
+
+## 3. How it is built
+
+```
+heist/            campaign rules, no Pygame
+  levels.py       eight maps + install(): campaign seeds for Vault(seed=...)
+  crew.py         thieves and gadgets (all numbers in one place)
+  game.py         HeistGame(Game), HeistSecurity(SecuritySystem)
+  coach.py        the AI walkthrough (wraps LearnedThiefController)
+  rating.py       par and the planner table (uses RouteFollower)
+  progress.py     save file, unlocks, trophies
+  writing.py      the words
+gui/product/      campaign screens
+  kit.py board.py play.py screens.py
+```
+
+**Nothing in `environment/`, `algorithms/`, `ai/`, `ml/` or `tools/` was
+edited** (`git diff main -- environment algorithms ai ml tools` is empty).
+The campaign uses them through subclasses and their public functions:
+
+* `HeistGame` subclasses `Game`. It overrides `_check_caught` (lives) and adds
+  methods; movement, doors, items, energy, alerts and rewards are inherited.
+* `HeistSecurity` subclasses `SecuritySystem`. Before the original
+  `Guard.update` / `Camera.update` runs it asks two questions: is this one
+  switched off (stun, jammer), and can it notice the thief (smoke, Laibah).
+* The Thief AI, the Trap Detector and the route follower rebuild the map from
+  the seed in the state. `levels.install()` wraps one function,
+  `vault_generator.generate_vault_data`, so the eight campaign seeds return the
+  hand-built maps; every other seed is passed through untouched. That is why
+  all three work on campaign maps without modification.
+* Lures (Mouse) call the original `Guard.send_to`, so the guard walks there
+  with the original A* chase.
+
+## 4. The AI walkthrough, measured
+
+The coach is `ai.controllers.LearnedThiefController` with the saved Q-table,
+`explore=False`. It adds one rule, shown on screen: press the signature move
+when a guard is in reach and chasing or within 3 tiles. No model was retrained
+and `ai/models/` is unchanged.
+
+Measured by `tests/test_heist.py` (deterministic, 24 runs):
+
+| | Plain original `Game`, 1 life | Campaign rules, 3 lives, no coach rule | With the coach |
+|---|---|---|---|
+| Jobs won (Faiq) | 2 of 8 | 2 of 8 | 8 of 8 |
+| All three thieves | | | 24 of 24 |
+
+Without the signature-move rule the agent is caught on six of the eight maps
+(traced on job 1: it meets the hallway guard head-on in a corridor two tiles
+wide). It was trained on generated vaults, before stuns existed. The
+coach therefore does not pretend the bare model can do it; the table above is
+the honest picture. A coached win earns one star at most.
+
+Par (A* walking key, lock, loot, exit with no security): 75, 84, 64, 53, 65,
+66, 65, 79 steps for jobs 1 to 8. BFS gives the same length on all eight;
+Greedy is longer on five of them.
+
+## 5. Tests
+
+`python -m unittest discover -s tests` runs 490 tests: the 439 that existed and
+51 new ones in `tests/test_heist.py` (levels pass the project's validator,
+generated vaults are unchanged, lives and checkpoints, each gadget, traits,
+keypad, save file, ratings, the coach on every job with every thief, and the
+screens headless).
+
+## 6. Known limitations
+
+* Balance was tuned by rule and by the AI's runs, not by a human play-test
+  group. Stun lengths and cooldowns are in `heist/crew.py`.
+* The picture is top-down with raised blocks and depth-sorted actors. It is
+  not isometric.
+* The comic pages are pictures; their text cannot be edited in code.
+* Frame rate, sound and mouse feel were checked headless (screenshots and
+  tests), not on a physical display.
+* The rival in job 8 is the coach's agent on its own copy of the job. It acts
+  on every third tick (`RIVAL_PACE` in `gui/product/play.py`) so a person has a
+  chance; at full speed it finishes in about 13 seconds.
+* The Daily Heist gives no stars and no unlocks.
+* The older Lab screens keep their dark "Midnight Heist" look.

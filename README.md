@@ -4,6 +4,27 @@ A 2D top-down heist game built with Python and Pygame. It is the **starter
 foundation** for our Semester 3 *Data Structures & Algorithms* + *Artificial
 Intelligence* project.
 
+## Campaign: Cache Me If You Can
+
+`python main.py` now opens a full game built on top of the project:
+
+* a comic intro, three playable thieves with their own traits and signature moves
+* eight jobs that each add something (cameras, alert zones, chases, keypad
+  locks, a building run by the trained Security AI, a blackout, a rival AI)
+* three lives per job with checkpoint recovery, six unlockable gadgets,
+  stars, trophies and a save file
+* "Need a hand?": the trained Thief AI plays the job and you can take over
+* par scores worked out by the project's own A*
+* a Daily Heist from the seeded generator
+
+The original screens are under **AI & DSA Lab** on the home screen. The game
+rules, searches and agents were not edited; the campaign lives in `heist/` and
+`gui/product/`. Details, measurements and limits:
+[docs/PRODUCT_EDITION.md](docs/PRODUCT_EDITION.md).
+
+Campaign keys: WASD / arrows or click to move, Q signature move, 1-4 gadgets,
+E keypad, G A* route, T tech notes, P pause.
+
 A thief breaks into a secured facility, steals the loot and escapes, while
 guards and cameras try to stop them.
 

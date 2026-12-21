@@ -68,17 +68,13 @@ def picture(name, height=None, flip=False, width=None):
     return remember(("pic", name, height, width, flip), build)
 
 
-def dimmed(name, height, amount=0.55):
+def dimmed(name, height):
     """The same picture, darkened (for locked things)."""
     def build():
-        image = picture(name, height).copy()
-        shade = pygame.Surface(image.get_size(), pygame.SRCALPHA)
-        shade.fill((0, 0, 0, int(255 * amount)))
-        image.blit(shade, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         dark = picture(name, height).copy()
         dark.fill((40, 30, 50, 255), special_flags=pygame.BLEND_RGBA_MULT)
         return dark
-    return remember(("dim", name, height, amount), build)
+    return remember(("dim", name, height), build)
 
 
 # -- text -----------------------------------------------------------------------

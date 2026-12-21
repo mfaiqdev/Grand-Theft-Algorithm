@@ -191,8 +191,8 @@ Greedy is longer on five of them.
 
 ## 5. Tests
 
-`python -m unittest discover -s tests` runs 533 tests: the 439 that existed and
-94 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
+`python -m unittest discover -s tests` runs 534 tests: the 439 that existed and
+95 new ones in `tests/test_the_campaign.py` (levels pass the project's validator,
 generated vaults are unchanged, lives and checkpoints, each gadget, traits,
 keypad, lock puzzles, lockdown timing, power cuts, save file, ratings, the coach on every job with every
 thief, and the screens headless). A random-input run over every campaign
@@ -284,8 +284,9 @@ red lock (a test walks every job to check), so a vent can shorten a walk or
 shake off a chase but never skips the key. Guards cannot use them. The AI
 coach does not use them either: the agent was trained without vents.
 
-**Six kinds of guard** (Home > The Guards). The letter above a guard's head
-says which he is.
+**Six kinds of guard** (Home > The Guards). Each has his own uniform colour
+(the drawing's uniform is dyed in code, `dye_uniform` in `gui/product/board.py`),
+his own build and a letter above his head; the nervous one sweats.
 
 | Guard | What is different |
 |---|---|

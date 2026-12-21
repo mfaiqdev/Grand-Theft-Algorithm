@@ -66,10 +66,50 @@ def tile_at(pixel):
     return (x, y) if 0 <= x < COLUMNS and 0 <= y < ROWS else None
 
 
+UNIFORM_HUES = (220.0, 300.0)       # the lavender shirt and the purple trousers and cap of the drawing
+
+
+def dye_uniform(image, hue):
+    """
+    A copy of a guard picture with the uniform dyed to another hue (degrees).
+    Only the uniform's own colours are touched: skin, shoes, torch, badge and
+    the black face keep theirs.  Light and dark stay as drawn, so the shirt is
+    still lighter than the trousers.  Without numpy the picture is returned as it is.
+    """
+    try:
+        import numpy
+        dyed = image.copy()
+        pixels = pygame.surfarray.pixels3d(dyed)
+    except (ImportError, pygame.error):
+        return image
+    colour = pixels.astype(numpy.float32) / 255.0
+    red, green, blue = colour[..., 0], colour[..., 1], colour[..., 2]
+    high, low = colour.max(axis=2), colour.min(axis=2)
+    spread = high - low
+    safe = numpy.where(spread == 0, 1.0, spread)
+    old_hue = numpy.where(high == red, ((green - blue) / safe) % 6.0,
+                          numpy.where(high == green, (blue - red) / safe + 2.0, (red - green) / safe + 4.0)) * 60.0
+    strength = numpy.where(high == 0, 0.0, spread / numpy.where(high == 0, 1.0, high))
+    uniform = (strength > 0.15) & (high > 0.12) & (old_hue >= UNIFORM_HUES[0]) & (old_hue <= UNIFORM_HUES[1])
+    strength = numpy.minimum(1.0, strength * 1.7 + 0.12)       # bolder than the pale original, so kinds stand apart
+    sector = (hue % 360.0) / 60.0
+    part = sector - int(sector)
+    p, q, t = high * (1 - strength), high * (1 - part * strength), high * (1 - (1 - part) * strength)
+    new = [(high, t, p), (q, high, p), (p, high, t), (p, q, high), (t, p, high), (high, p, q)][int(sector) % 6]
+    for channel in range(3):
+        pixels[..., channel] = numpy.where(uniform, numpy.clip(new[channel] * 255.0, 0, 255),
+                                           pixels[..., channel]).astype(pixels.dtype)
+    del pixels
+    return dyed
+
+
 def guard_picture(name, kind, flip=False, height=GUARD_HEIGHT):
-    """A guard picture stretched for his build: the heavy one wider, the runner thin and tall."""
+    """A guard picture for his kind: its own uniform colour and its own build
+    (the heavy one wide, the runner tall and thin, the new boy small)."""
     def build():
         image = kit.picture(name, int(height * kind.tall), flip)
+        if kind.uniform is not None:
+            image = dye_uniform(image, kind.uniform)
         if kind.wide == 1.0:
             return image
         return pygame.transform.smoothscale(image, (int(image.get_width() * kind.wide), image.get_height()))
@@ -469,6 +509,13 @@ class Board:
                 pygame.draw.circle(surface, kit.INK, spot, 10)
                 pygame.draw.circle(surface, kind.colour, spot, 8)
                 kit.text(surface, kind.badge, 12, kit.INK, spot)
+            if kind.calls_backup and not stunned:        # the nervous one sweats
+                for drop in range(2):
+                    fall = (time * 1.6 + drop * 0.5) % 1.0
+                    side = -15 if drop == 0 else 15
+                    centre_x, centre_y = feet[0] + side, feet[1] - image.get_height() + 12 + fall * 14
+                    pygame.draw.circle(surface, kit.INK, (centre_x, centre_y), 4)
+                    pygame.draw.circle(surface, (150, 214, 255), (centre_x, centre_y), 3)
             if napping:
                 for z in range(3):
                     rise = (time * 0.8 + z * 0.33) % 1.0

@@ -101,7 +101,7 @@ class GuardKind:
     original Guard class is not changed, it is only asked to move more or less often."""
 
     def __init__(self, key, name, title, text, counter, badge, colour, wide=1.0, tall=1.0,
-                 rest_every=0, extra_every=0, sight=None, nap=None, calls_backup=False):
+                 rest_every=0, extra_every=0, sight=None, nap=None, calls_backup=False, uniform=None):
         self.key = key
         self.name = name
         self.title = title
@@ -116,31 +116,32 @@ class GuardKind:
         self.sight = sight                  # tiles he sees (None = the normal 5)
         self.nap = nap                      # (ticks asleep, ticks from one nap to the next) or None
         self.calls_backup = calls_backup
+        self.uniform = uniform              # hue of his uniform in degrees (None = the original lavender)
 
 
 GUARD_KINDS = [
     GuardKind("regular", "Guard Sahib", "By the book",
-              "Walks his route, chases what he sees, goes home when he loses you.",
-              "Stay out of the yellow beam.", "G", (255, 222, 64)),
+              "Walks his route, chases what he sees, goes home when he loses you. Lavender uniform.",
+              "Stay out of the yellow beam.", "G", (176, 160, 240)),
     GuardKind("heavy", "Bhari Bhai", "Built like a vault door",
-              "Never says no to biryani. A third slower than the others, on patrol and in a chase.",
-              "Outrun him. Do not let him corner you: he fills a corridor.", "B", (244, 136, 60),
-              wide=1.28, rest_every=3),
+              "Never says no to biryani. A third slower than the others, on patrol and in a chase. Wide, in rust orange.",
+              "Outrun him. Do not let him corner you: he fills a corridor.", "B", (242, 116, 60),
+              wide=1.34, tall=0.97, rest_every=3, uniform=18),
     GuardKind("slim", "Tez Raftaar", "Runs marathons for fun",
-              "A third faster than the others. All that running left him short-sighted: he sees 4 tiles, not 5.",
-              "Do not race him. Break his line of sight or stun him.", "T", (80, 170, 240),
-              wide=0.8, tall=1.06, extra_every=3, sight=4),
+              "A third faster, but short-sighted: he sees 4 tiles, not 5. Tall and thin, in green.",
+              "Do not race him. Break his line of sight or stun him.", "T", (84, 214, 116),
+              wide=0.76, tall=1.1, extra_every=3, sight=4, uniform=135),
     GuardKind("sleepy", "Neend Nawab", "Employee of the nap",
-              "Dozes off for 4 seconds, every 15 seconds. Asleep he sees nothing and catches nobody. An alarm wakes him.",
-              "Wait for the Zzz, then walk right past.", "Z", (150, 110, 220),
-              nap=(32, 120)),
+              "Dozes off for 4 seconds, every 15. Asleep he sees nothing and catches nobody. An alarm wakes him. In sky blue.",
+              "Wait for the Zzz, then walk right past.", "Z", (84, 214, 236),
+              nap=(32, 120), uniform=190),
     GuardKind("nervous", "Ghabra Gaya", "First week on the job",
-              "The moment he sees you he radios every guard in the building, wherever they are.",
-              "Never let HIM be the one who spots you.", "!", (238, 96, 150),
-              calls_backup=True),
+              "The moment he sees you he radios every guard in the building. Small, sweating, in pink.",
+              "Never let HIM be the one who spots you.", "!", (240, 104, 190),
+              wide=0.92, tall=0.92, calls_backup=True, uniform=322),
     GuardKind("veteran", "Ustad Jee", "Thirty years of night shifts",
-              "Sees 7 tiles instead of 5. His beam is the long one.",
-              "Keep walls between you. Smoke still works.", "U", (226, 70, 76),
-              sight=7),
+              "Sees 7 tiles instead of 5. His beam is the long one. Big, in khaki.",
+              "Keep walls between you. Smoke still works.", "U", (222, 214, 84),
+              wide=1.06, tall=1.06, sight=7, uniform=62),
 ]
 GUARD_KINDS_BY_KEY = {kind.key: kind for kind in GUARD_KINDS}

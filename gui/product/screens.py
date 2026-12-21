@@ -211,7 +211,8 @@ class GuardsScreen(Screen):
         from gui.product.board import guard_picture
         surface.blit(kit.sunburst(kit.PLUM), (0, 0))
         kit.title(surface, "THE GUARDS", 64, (CX, 52))
-        kit.text(surface, "The letter above a guard's head tells you which one he is.", 16, kit.CREAM, (CX, 100))
+        kit.text(surface, "Each has his own uniform colour, his own build and a letter above his head.", 16,
+                 kit.CREAM, (CX, 100))
         frame = int(self.time * 6) % 3
         for index, kind in enumerate(GUARD_KINDS):
             card = pygame.Rect(40 + (index % 3) * 405, 124 + (index // 3) * 292, 390, 278)

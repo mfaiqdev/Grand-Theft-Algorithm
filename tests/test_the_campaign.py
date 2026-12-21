@@ -1252,6 +1252,34 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(screen.game.thief.position, other)
         self.frames(6)
 
+    def test_every_kind_of_guard_looks_different(self):
+        from gui.product import kit
+        from gui.product.board import guard_picture
+        from heist.crew import GUARD_KINDS, GUARD_KINDS_BY_KEY
+
+        def uniform_colour(image):
+            """The average colour of the shirt area (the middle of the picture)."""
+            width, height = image.get_size()
+            return tuple(self.pygame.transform.average_color(
+                image, (width // 4, height * 2 // 5, width // 2, height // 4)))[:3]
+
+        plain = kit.picture("guard/walk0", 60)
+        looks = {}
+        for kind in GUARD_KINDS:
+            image = guard_picture("guard/walk0", kind)
+            looks[kind.key] = (uniform_colour(image), image.get_size())
+        self.assertEqual(looks["regular"], (uniform_colour(plain), plain.get_size()))    # the original drawing
+        colours = [look[0] for look in looks.values()]
+        for index, one in enumerate(colours):
+            for other in colours[index + 1:]:
+                self.assertGreater(sum(abs(a - b) for a, b in zip(one, other)), 40)       # clearly not the same
+        self.assertGreater(looks["heavy"][1][0], looks["regular"][1][0] * 1.25)          # wide
+        self.assertLess(looks["slim"][1][0], looks["regular"][1][0] * 0.85)              # thin
+        self.assertGreater(looks["slim"][1][1], looks["regular"][1][1])                  # and tall
+        self.assertLess(looks["nervous"][1][1], looks["regular"][1][1])                  # small
+        face = guard_picture("guard/walk0", GUARD_KINDS_BY_KEY["heavy"]).get_at((int(60 * 0.4 * 1.34), 12))
+        self.assertNotEqual(tuple(face)[3], 0)                                           # still a guard, not a blob
+
     def test_text_cache_stays_bounded(self):
         from gui.product import kit
         for number in range(kit.TEXT_LIMIT + 200):

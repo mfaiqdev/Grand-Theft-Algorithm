@@ -1,0 +1,560 @@
+"""
+Tests for the campaign layer (heist/) and its screens (gui/product/).
+
+They also guard the promise the campaign makes: the original rules, searches
+and agents keep working, on the generated vaults and on the campaign maps.
+"""
+
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import heist                                                    # registers the campaign maps
+from ai.controllers import LearnedThiefController, MODEL_PATH
+from ai.security_controller import load_security_controller
+from algorithms import astar, bfs
+from algorithms.route_follower import RouteFollower
+from algorithms.trap_detector import GameTrapDetector
+from environment import vault_generator
+from environment.game import (
+    Game, ACTION_WAIT, ACTION_RIGHT, STATUS_WON, STATUS_CAUGHT, STATUS_PLAYING, ALERT_CALM,
+)
+from environment.security import MODE_CHASE
+from environment.vault import Vault
+from environment.vault_validator import find_problems
+from heist import rating
+from heist.coach import Coach
+from heist.crew import CREW, CREW_BY_KEY, GADGETS
+from heist.game import HeistGame, LIVES, DAZE_TICKS, EVENT_LIFE_LOST
+from heist.levels import LEVELS, LEVELS_BY_NUMBER, daily_level, install
+from heist.progress import Progress, earned_achievements, ACHIEVEMENTS
+
+LAIBAH, SARAH, FAIQ = (CREW_BY_KEY[key] for key in ("laibah", "sarah", "faiq"))
+
+
+def beside_guard(game, index=0):
+    """Stand the thief right next to a guard (the next step is a capture)."""
+    guard = game.security.guards[index]
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        if game.vault.is_walkable(guard.x + dx, guard.y + dy):
+            game.thief.x, game.thief.y = guard.x + dx, guard.y + dy
+            return
+    raise AssertionError("no free tile beside the guard")
+
+
+class LevelTests(unittest.TestCase):
+    def test_eight_levels_pass_the_projects_own_validator(self):
+        self.assertEqual(len(LEVELS), 8)
+        for level in LEVELS:
+            self.assertEqual(find_problems(level.build_vault()), [], level.name)
+
+    def test_names_and_seeds_are_unique(self):
+        self.assertEqual(len({level.name for level in LEVELS}), 8)
+        self.assertEqual(len({level.seed for level in LEVELS}), 8)
+
+    def test_seed_builds_the_hand_made_map(self):
+        level = LEVELS_BY_NUMBER[4]
+        vault = Vault(seed=level.seed)
+        self.assertEqual(vault.start, level.start)
+        self.assertEqual(vault.items[level.key], "key")
+        self.assertEqual(len(vault.guard_routes), len(level.guard_routes))
+
+    def test_generated_vaults_are_not_changed(self):
+        original = vault_generator.generate_vault_data
+        self.assertTrue(original.knows_campaign)
+        install()                                               # a second call wraps nothing twice
+        self.assertIs(vault_generator.generate_vault_data, original)
+        first, second = Vault(seed=101), Vault(seed=101)
+        self.assertEqual(first.grid, second.grid)
+        self.assertEqual(find_problems(first), [])
+        with self.assertRaises(ValueError):
+            Vault(seed=-5)
+
+    def test_every_level_teaches_something_and_is_written(self):
+        for level in LEVELS:
+            self.assertTrue(level.teaches and level.brief and level.tagline, level.name)
+        self.assertEqual(len({level.teaches for level in LEVELS}), 8)
+
+    def test_pin_codes_have_three_digits(self):
+        for level in LEVELS:
+            if level.pin:
+                self.assertEqual(len(level.pin_code), 3)
+                self.assertIn(tuple(level.pin["door"]), level.build_vault().locked_doors)
+
+    def test_daily_level_is_the_generated_vault_of_the_date(self):
+        import datetime
+        level = daily_level(datetime.date(2026, 12, 21))
+        self.assertEqual(level.seed, 20261221)
+        self.assertEqual(find_problems(level.build_vault()), [])
+        self.assertEqual(len(level.paint), 16)
+        self.assertTrue(all(len(row) == 28 for row in level.paint))
+
+
+class OriginalCodeStillWorksTests(unittest.TestCase):
+    def test_astar_and_bfs_walk_every_campaign_job(self):
+        for level in LEVELS:
+            for algorithm in (astar, bfs):
+                steps, _explored, won = rating.run_planner(level, algorithm)
+                self.assertTrue(won, level.name)
+                self.assertGreater(steps, 30)
+
+    def test_astar_matches_bfs_length_on_every_job(self):
+        for level in LEVELS:
+            table = dict((name, steps) for name, steps, _explored in rating.planner_table(level))
+            self.assertEqual(table["A*"], table["BFS"], level.name)
+            self.assertEqual(rating.par_steps(level), table["A*"])
+
+    def test_original_game_plays_a_campaign_seed(self):
+        game = Game(seed=LEVELS[2].seed)
+        state, _reward, done, _info = game.step(ACTION_WAIT)
+        self.assertFalse(done)
+        self.assertEqual(state["seed"], LEVELS[2].seed)
+
+    def test_trap_detector_reads_campaign_maps(self):
+        game = HeistGame(LEVELS[0], LAIBAH)
+        self.assertTrue(GameTrapDetector().can_finish(game.get_state()))
+        game.thief.energy = 1.0
+        self.assertFalse(GameTrapDetector().can_finish(game.get_state()))
+
+
+class LivesTests(unittest.TestCase):
+    def setUp(self):
+        self.game = HeistGame(LEVELS[0], LAIBAH)
+
+    def test_a_capture_costs_one_life_and_the_job_goes_on(self):
+        game = self.game
+        beside_guard(game)
+        spot = game.thief.position
+        _state, _reward, done, info = game.step(ACTION_WAIT)
+        self.assertFalse(done)
+        self.assertEqual(game.status, STATUS_PLAYING)
+        self.assertEqual(game.lives, LIVES - 1)
+        self.assertIn(EVENT_LIFE_LOST, info["events"])
+        self.assertEqual(game.thief.position, spot)             # the checkpoint is where it happened
+        self.assertEqual(game.checkpoint, spot)
+
+    def test_capture_keeps_progress_and_resets_the_chase(self):
+        game = self.game
+        game.thief.has_key = True
+        game.thief.add_loot(100)
+        game.thief.energy = 5.0
+        game.alert_level = 2
+        game.last_known_pos = (3, 3)
+        game.security.guards[0].send_to((3, 3))
+        beside_guard(game)
+        game.step(ACTION_WAIT)
+        self.assertTrue(game.thief.has_key)
+        self.assertEqual(game.thief.loot_count, 1)
+        self.assertGreaterEqual(game.thief.energy, 24.0)
+        self.assertEqual(game.alert_level, ALERT_CALM)
+        self.assertIsNone(game.last_known_pos)
+        self.assertNotEqual(game.security.guards[0].mode, MODE_CHASE)
+        self.assertTrue(all(game.security.is_stunned(i) for i in range(len(game.security.guards))))
+
+    def test_dazed_guards_cannot_catch_and_then_wake_up(self):
+        game = self.game
+        beside_guard(game)
+        game.step(ACTION_WAIT)
+        for _tick in range(DAZE_TICKS - 2):
+            game.step(ACTION_WAIT)
+            self.assertEqual(game.lives, LIVES - 1)
+        game.thief.x, game.thief.y = game.vault.start           # the player used the time to get away
+        for _tick in range(6):
+            game.step(ACTION_WAIT)
+        self.assertFalse(game.security.is_stunned(0))
+        self.assertEqual(game.lives, LIVES - 1)
+
+    def test_the_third_capture_ends_the_job(self):
+        game = self.game
+        for _life in range(LIVES):
+            game.grace = 0
+            game.security.stun = [0] * len(game.security.guards)
+            beside_guard(game)
+            game.step(ACTION_WAIT)
+        self.assertEqual(game.lives, 0)
+        self.assertEqual(game.status, STATUS_CAUGHT)
+
+    def test_reset_gives_three_lives_back(self):
+        game = self.game
+        beside_guard(game)
+        game.step(ACTION_WAIT)
+        game.reset()
+        self.assertEqual((game.lives, game.captures, game.tick), (LIVES, 0, 0))
+
+
+class MoveAndGadgetTests(unittest.TestCase):
+    def game(self, thief=LAIBAH, kit=(), level=0):
+        return HeistGame(LEVELS[level], thief, kit)
+
+    def test_signature_move_needs_a_guard_in_reach(self):
+        game = self.game()
+        self.assertEqual(game.use_move(), [])                   # the guard is far away
+        self.assertTrue(game.move_ready())
+        guard = game.security.guards[0]
+        game.thief.x, game.thief.y = guard.x - 3, guard.y
+        self.assertEqual(game.use_move(), [0])
+        self.assertTrue(game.security.is_stunned(0))
+        self.assertFalse(game.move_ready())
+        self.assertEqual(game.use_move(), [])                   # cooling down
+
+    def test_a_wall_blocks_the_move(self):
+        game = self.game(FAIQ)
+        guard = game.security.guards[0]                         # in the hallway, row 7
+        game.thief.x, game.thief.y = guard.x, 4                 # a room above: walls in between
+        self.assertEqual(game.move_targets(), [])
+
+    def test_cooldown_runs_out(self):
+        game = self.game()
+        guard = game.security.guards[0]
+        game.thief.x, game.thief.y = guard.x - 3, guard.y
+        game.use_move()
+        game.thief.x, game.thief.y = game.vault.start
+        for _tick in range(LAIBAH.move["cooldown"]):
+            game.step(ACTION_WAIT)
+        self.assertTrue(game.move_ready())
+
+    def test_sarah_hits_every_guard_nearby(self):
+        game = self.game(SARAH, level=3)
+        a, b = game.security.guards[0], game.security.guards[1]
+        b.x, b.y = a.x + 2, a.y
+        game.thief.x, game.thief.y = a.x + 1, a.y
+        self.assertEqual(sorted(game.use_move()), [0, 1])
+
+    def test_each_gadget_works_once(self):
+        game = self.game(kit=["drink"])
+        game.thief.energy = 40.0
+        self.assertTrue(game.use_gadget("drink"))
+        self.assertEqual(game.thief.energy, 85.0)
+        self.assertFalse(game.use_gadget("drink"))
+        self.assertFalse(game.use_gadget("emp"))                # not packed
+
+    def test_smoke_hides_the_thief(self):
+        game = self.game(kit=["smoke"], level=1)
+        camera = game.security.cameras[0]
+        tile = sorted(camera.visible_tiles)[len(camera.visible_tiles) // 2]
+        game.thief.x, game.thief.y = tile
+        game.use_gadget("smoke")
+        game.step(ACTION_WAIT)
+        self.assertFalse(game.seen_now)
+        self.assertEqual(game.alert_level, ALERT_CALM)
+
+    def test_without_smoke_the_same_tile_is_seen(self):
+        game = self.game(level=1)
+        camera = game.security.cameras[0]
+        tile = sorted(camera.visible_tiles)[len(camera.visible_tiles) // 2]
+        game.thief.x, game.thief.y = tile
+        game.step(ACTION_WAIT)
+        self.assertTrue(game.seen_now)
+
+    def test_jammer_blinds_cameras_for_a_while(self):
+        game = self.game(kit=["jammer"], level=1)
+        game.use_gadget("jammer")
+        game.step(ACTION_WAIT)
+        self.assertTrue(all(not camera.visible_tiles for camera in game.security.cameras))
+        for _tick in range(80):
+            game.step(ACTION_WAIT)
+        self.assertTrue(any(camera.visible_tiles for camera in game.security.cameras))
+
+    def test_emp_freezes_every_guard(self):
+        game = self.game(kit=["emp"], level=3)
+        before = [guard.position for guard in game.security.guards]
+        game.use_gadget("emp")
+        for _tick in range(20):
+            game.step(ACTION_WAIT)
+        self.assertEqual([guard.position for guard in game.security.guards], before)
+
+    def test_keycard_cancels_the_alarm(self):
+        game = self.game(kit=["id"])
+        game.alert_level = 2
+        game.last_known_pos = (5, 5)
+        game.security.guards[0].send_to((5, 5))
+        game.use_gadget("id")
+        self.assertEqual(game.alert_level, ALERT_CALM)
+        self.assertNotEqual(game.security.guards[0].mode, MODE_CHASE)
+
+    def test_mouse_sends_a_guard_with_the_original_chase(self):
+        game = self.game(kit=["mouse"])
+        guard = game.security.guards[0]
+        game.thief.x, game.thief.y = guard.x - 2, guard.y
+        game.thief.facing = (-1, 0)
+        game.use_gadget("mouse")
+        self.assertEqual(guard.mode, MODE_CHASE)
+        self.assertLess(guard.target[0], game.thief.x)
+
+    def test_traits(self):
+        self.assertEqual(FAIQ.gadget_slots, 4)
+        sarah, laibah = self.game(SARAH), self.game(LAIBAH)
+        for game in (sarah, laibah):
+            game.step(ACTION_RIGHT)
+        self.assertGreater(sarah.thief.energy, laibah.thief.energy)
+        self.assertEqual(laibah.security.notice_range, 4)
+
+    def test_gadget_list_is_complete(self):
+        self.assertEqual(len(GADGETS), 6)
+        unlocks = [level.unlocks for level in LEVELS if level.unlocks]
+        self.assertEqual(sorted(unlocks), sorted(gadget.key for gadget in GADGETS))
+
+
+class KeypadTests(unittest.TestCase):
+    def setUp(self):
+        self.level = LEVELS_BY_NUMBER[5]
+        self.game = HeistGame(self.level, LAIBAH)
+        door = self.level.pin["door"]
+        self.game.thief.x, self.game.thief.y = door[0], door[1] + 1
+
+    def test_right_code_opens_the_lock(self):
+        self.assertIsNotNone(self.game.pin_door_in_reach())
+        self.assertTrue(self.game.try_pin(self.level.pin_code))
+        self.assertNotIn(tuple(self.level.pin["door"]), self.game.vault.locked_doors)
+        self.assertIsNone(self.game.pin_door_in_reach())
+
+    def test_wrong_code_raises_the_alert(self):
+        self.assertFalse(self.game.try_pin("999"))
+        self.assertEqual(self.game.alert_level, 1)
+        self.assertFalse(self.game.try_pin("998"))
+        self.assertEqual(self.game.alert_level, 2)
+        self.assertEqual(self.game.pin_fails, 2)
+
+    def test_far_from_the_lock_nothing_happens(self):
+        self.game.thief.x, self.game.thief.y = self.game.vault.start
+        self.assertFalse(self.game.try_pin(self.level.pin_code))
+
+
+class CoachTests(unittest.TestCase):
+    @unittest.skipUnless(MODEL_PATH.is_file(), "no trained thief model")
+    def test_the_trained_thief_finishes_every_job_with_every_thief(self):
+        for level in LEVELS:
+            security = load_security_controller() if level.learning_security else None
+            for thief in CREW:
+                game = HeistGame(level, thief)
+                coach = Coach(game)
+                for _tick in range(2500):
+                    coach.act(security.choose_action(game) if security else None)
+                    if game.is_over():
+                        break
+                self.assertEqual(game.status, STATUS_WON, f"{level.name} / {thief.name}")
+
+    @unittest.skipUnless(MODEL_PATH.is_file(), "no trained thief model")
+    def test_coach_moves_come_from_the_real_agent(self):
+        game = HeistGame(LEVELS[0], LAIBAH)
+        coach = Coach(game)
+        self.assertIsInstance(coach.controller, LearnedThiefController)
+        coach.act()
+        notes = coach.explain()
+        self.assertEqual(len(notes["state"]), 6)
+        self.assertIn(notes["goal"], ("KEY", "DOOR", "LOOT", "EXIT", "ENERGY", "WAIT", "FLEE"))
+
+
+class RatingTests(unittest.TestCase):
+    def test_stars(self):
+        self.assertEqual(rating.stars(False, 0, 10, 100), 0)
+        self.assertEqual(rating.stars(True, 2, 500, 100), 1)
+        self.assertEqual(rating.stars(True, 0, 500, 100), 2)
+        self.assertEqual(rating.stars(True, 0, 160, 100), 3)
+        self.assertEqual(rating.stars(True, 0, 100, 100, assisted=True), 1)
+
+    def test_grades(self):
+        self.assertEqual(rating.grade(100, 100)[0], "A* GRADE")
+        self.assertEqual(rating.grade(150, 100)[0], "GREEDY")
+        self.assertEqual(rating.grade(900, 100)[0], "DFS TOURIST")
+
+
+class ProgressTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.folder.name, "save.json")
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_jobs_unlock_in_order_and_are_saved(self):
+        progress = Progress(self.path)
+        self.assertTrue(progress.is_unlocked(1))
+        self.assertFalse(progress.is_unlocked(2))
+        self.assertEqual(progress.record_clear(1, 2, 90), "smoke")
+        self.assertIsNone(progress.record_clear(1, 3, 80))      # nothing new the second time
+        again = Progress(self.path)
+        self.assertTrue(again.is_unlocked(2))
+        self.assertEqual((again.stars(1), again.best_steps(1)), (3, 80))
+        self.assertEqual(again.gadgets, ["smoke"])
+        self.assertEqual(again.next_job(), 2)
+
+    def test_a_worse_replay_does_not_lower_the_record(self):
+        progress = Progress(self.path)
+        progress.record_clear(1, 3, 80)
+        progress.record_clear(1, 1, 300)
+        self.assertEqual((progress.stars(1), progress.best_steps(1)), (3, 80))
+
+    def test_damaged_file_starts_a_new_career(self):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        progress = Progress(self.path)
+        self.assertEqual(progress.cleared_count(), 0)
+        progress.record_fail(1)
+        progress.record_fail(1)
+        self.assertTrue(Progress(self.path).help_offered(1))
+
+    def test_kit_respects_the_pockets(self):
+        progress = Progress(self.path)
+        progress.gadgets = ["smoke", "mouse", "jammer", "drink"]
+        self.assertEqual(len(progress.packed_kit(LAIBAH)), 3)
+        self.assertEqual(len(progress.packed_kit(FAIQ)), 4)
+        for key in ("smoke", "mouse", "jammer", "drink"):
+            progress.toggle_gadget(key, 3)
+        self.assertEqual(progress.kit, ["smoke", "mouse", "jammer"])
+
+    def test_achievements(self):
+        progress = Progress(self.path)
+        progress.record_clear(1, 3, 70)
+        summary = {"won": True, "lives": 3, "assisted": False, "times_seen": 0, "steps": 70, "par": 75,
+                   "loot_left": 0, "gadgets_used": 0, "moves_used": 0, "pin_opened": False,
+                   "pin_fails": 0, "beat_rival": False}
+        earned = earned_achievements(progress, summary)
+        for key in ("hello_world", "o1_escape", "a_star", "greedy", "no_dependencies"):
+            self.assertIn(key, earned)
+        self.assertEqual(progress.award(earned), earned)
+        self.assertEqual(progress.award(earned), [])
+        lost = dict(summary, won=False, lives=0)
+        self.assertEqual(earned_achievements(progress, lost), ["stack_overflow"])
+        self.assertEqual(len(ACHIEVEMENTS), 12)
+
+
+class ScreenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import pygame
+        pygame.init()
+        cls.pygame = pygame
+        cls.window = pygame.display.set_mode((1280, 720))
+
+    def setUp(self):
+        from gui.app import App
+        from gui.settings import Settings
+        self.folder = tempfile.TemporaryDirectory()
+        settings = Settings(os.path.join(self.folder.name, "settings.json"))
+        self.app = App(self.window, settings)
+        self.app.start_product(Progress(os.path.join(self.folder.name, "save.json")))
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def frames(self, count=20):
+        for _frame in range(count):
+            self.app.update(1 / 30)
+            self.app.draw()
+
+    def key(self, key, text=""):
+        self.app.handle_event(self.pygame.event.Event(self.pygame.KEYDOWN, key=key, unicode=text, mod=0))
+
+    def test_plain_app_still_opens_the_original_menu(self):
+        from gui.app import App
+        from gui.screens.main_menu import MainMenuScreen
+        app = App(self.window, self.app.settings)
+        self.assertIsInstance(app.screen, MainMenuScreen)
+        self.assertEqual(app.screen.buttons[-1].label, "Quit")
+
+    def test_every_menu_screen_draws(self):
+        from gui.product import screens
+        app = self.app
+        self.assertIsInstance(app.screen, screens.HomeScreen)
+        for show, kind in ((app.show_crew, screens.CrewScreen), (app.show_jobs, screens.JobsScreen),
+                           (app.show_kit, screens.KitScreen), (app.show_trophies, screens.TrophiesScreen),
+                           (app.show_credits, screens.CreditsScreen), (app.show_comic, screens.ComicScreen)):
+            show()
+            self.assertIsInstance(app.screen, kind)
+            self.frames(8)
+        app.show_how(app.screen)
+        self.frames(4)
+
+    def test_comic_ends_at_home_and_is_remembered(self):
+        from gui.product import screens
+        self.app.show_comic()
+        for _page in range(10):
+            self.key(self.pygame.K_RETURN)
+        self.assertIsInstance(self.app.screen, screens.HomeScreen)
+        self.assertTrue(self.app.settings.get("story_seen"))
+
+    def test_lab_menu_leads_back_home(self):
+        from gui.product import screens
+        from gui.screens.main_menu import MainMenuScreen
+        self.app.show_main_menu()
+        self.assertIsInstance(self.app.screen, MainMenuScreen)
+        self.app.screen.choose("quit")
+        self.assertIsInstance(self.app.screen, screens.HomeScreen)
+        self.assertTrue(self.app.running)
+
+    def test_locked_job_cannot_be_opened_from_the_jobs_screen(self):
+        self.app.show_jobs()
+        self.assertTrue(self.app.screen.buttons[0].enabled)
+        self.assertFalse(self.app.screen.buttons[1].enabled)
+
+    def test_player_walks_and_pauses(self):
+        self.app.play_job(1)
+        screen = self.app.screen
+        self.assertEqual(screen.phase, "brief")
+        self.key(self.pygame.K_RETURN)
+        start = screen.game.thief.position
+        self.key(self.pygame.K_d)
+        self.frames(12)
+        self.assertGreater(screen.game.thief.position[0], start[0])
+        self.key(self.pygame.K_p)
+        self.assertEqual(screen.phase, "paused")
+        tick = screen.game.tick
+        self.frames(10)
+        self.assertEqual(screen.game.tick, tick)                # nothing moves while paused
+
+    def test_click_walks_with_astar(self):
+        from gui.product.board import centre
+        self.app.play_job(1)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        self.app.handle_event(self.pygame.event.Event(self.pygame.MOUSEBUTTONDOWN, button=1, pos=centre((5, 4))))
+        self.assertEqual(screen.path[-1], (5, 4))
+        self.frames(60)
+        self.assertEqual(screen.game.thief.position, (5, 4))
+
+    @unittest.skipUnless(MODEL_PATH.is_file(), "no trained thief model")
+    def test_coached_job_reaches_the_debrief_and_unlocks_the_next(self):
+        self.app.play_job(1, coached=True)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        for _frame in range(6000):
+            self.app.update(1 / 30)
+            if screen.phase == "over":
+                break
+        self.app.draw()
+        self.assertTrue(screen.summary["won"])
+        self.assertEqual(screen.summary["stars"], 1)            # assisted
+        self.assertTrue(self.app.progress.is_unlocked(2))
+        self.assertIn("pair_programming", self.app.progress.achievements)
+
+    def test_keypad_on_screen(self):
+        self.app.play_job(5)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        door = LEVELS_BY_NUMBER[5].pin["door"]
+        screen.game.thief.x, screen.game.thief.y = door[0], door[1] + 1
+        self.key(self.pygame.K_e)
+        self.assertEqual(screen.phase, "pin")
+        for digit in LEVELS_BY_NUMBER[5].pin_code:
+            self.key(getattr(self.pygame, "K_" + digit), digit)
+        self.key(self.pygame.K_RETURN)
+        self.assertTrue(screen.game.pin_opened)
+        self.assertEqual(screen.phase, "play")
+
+    def test_daily_heist_and_dark_job_draw(self):
+        self.app.show_daily()
+        self.key(self.pygame.K_RETURN)
+        self.frames(10)
+        self.app.play_job(7)
+        self.key(self.pygame.K_RETURN)
+        self.key(self.pygame.K_g)
+        self.key(self.pygame.K_t)
+        self.frames(10)
+
+
+if __name__ == "__main__":
+    unittest.main()

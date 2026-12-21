@@ -1,0 +1,355 @@
+"""
+game.py - HeistGame: the original Game with the campaign rules added on top.
+
+Nothing in environment/game.py is changed.  HeistGame is a subclass, so the
+movement, keys, doors, loot, energy, alert levels, guards with A* chases and
+the reward numbers are all the original code.  It adds:
+
+    three lives       being caught costs a life; the thief carries on from the
+                      tile where it happened (the checkpoint) while the guards
+                      are dazed
+    signature moves   a stun on a cooldown, different for each thief
+    gadgets           smoke, mouse, jammer, drink, keycard, EMP (one use each)
+    keypad locks      some red locks also open with a PIN
+    traits            Laibah is noticed later, Sarah tires slower
+
+HeistSecurity is the original SecuritySystem with two extra questions asked
+before a guard or camera is updated: "is this one switched off right now?" and
+"can it notice the thief at all?".  The guards' own logic is untouched.
+
+WHAT A CAPTURE KEEPS AND WHAT IT RESETS
+    kept    position (the checkpoint), key, loot, opened doors, collected
+            items, gadget charges, energy (topped up to 25 if lower), steps
+    reset   alert level (back to CALM), the last sighting, every chase (the
+            guards walk home), camera sightings; all guards are dazed for
+            DAZE_TICKS and the thief cannot be caught for GRACE_TICKS
+"""
+
+from environment.game import (
+    Game, STATUS_CAUGHT, STATUS_PLAYING, ALERT_CALM, ALERT_SUSPICIOUS, ALERT_ALARM,
+    ALARM_HOLD_TICKS, SUSPICIOUS_HOLD_TICKS, REWARD_CAUGHT, EVENT_CAUGHT,
+    EVENT_DOOR_UNLOCKED,
+)
+from environment.player import Thief
+from environment.security import (
+    SecuritySystem, MODE_CHASE, MODE_RETURN, manhattan_distance, _corner_is_open,
+    GUARD_VIEW_RANGE,
+)
+from heist.crew import GADGETS_BY_KEY
+
+LIVES = 3
+DAZE_TICKS = 20             # guards stand dazed after a capture (2.5 seconds)
+GRACE_TICKS = 10            # the thief cannot be caught again for this long
+RESCUE_ENERGY = 25.0        # energy is topped up to this after a capture
+NOWHERE = (-99, -99)        # a "position" no guard can ever see
+
+EVENT_LIFE_LOST = "life_lost"
+EVENT_DOOR_RELOCKED = "door_relocked"
+EVENT_PIN_OPENED = "pin_opened"
+EVENT_PIN_WRONG = "pin_wrong"
+
+
+class HeistThief(Thief):
+    """The original thief; steps can cost a little less energy (Sarah)."""
+
+    def __init__(self, x, y, energy_scale=1.0):
+        super().__init__(x, y)
+        self.energy_scale = energy_scale
+
+    def spend_energy(self, amount):
+        super().spend_energy(amount * self.energy_scale)
+
+
+class HeistSecurity(SecuritySystem):
+    """The original security system, plus stuns, jammed cameras and smoke."""
+
+    def __init__(self, vault, enabled=True):
+        super().__init__(vault, enabled)
+        self.stun = [0] * len(self.guards)      # ticks each guard is still out
+        self.jam = 0                            # ticks the cameras are still off
+        self.smoke = None                       # [centre, radius, ticks left]
+        self.notice_range = None                # Laibah: guards notice her later
+
+    # -- questions --------------------------------------------------------
+    def is_stunned(self, index):
+        return self.stun[index] > 0
+
+    def in_smoke(self, tile):
+        if self.smoke is None:
+            return False
+        centre, radius, _ticks = self.smoke
+        return max(abs(tile[0] - centre[0]), abs(tile[1] - centre[1])) <= radius
+
+    def _noticed_by(self, guard, thief_pos):
+        if self.notice_range is None:
+            return True
+        return manhattan_distance(guard.position, thief_pos) <= self.notice_range
+
+    # -- one tick ---------------------------------------------------------
+    def update(self, vault, thief_pos, alert_level, last_known_pos):
+        hidden = self.in_smoke(thief_pos)
+        seen_by_camera = False
+        for camera in self.cameras:
+            if self.jam > 0:
+                camera.visible_tiles = set()
+                continue
+            camera.update(vault)
+            if not hidden and thief_pos in camera.visible_tiles:
+                seen_by_camera = True
+        seen_by_guard = False
+        for index, guard in enumerate(self.guards):
+            if self.stun[index] > 0:
+                guard.visible_tiles = set()
+                continue
+            visible = not hidden and self._noticed_by(guard, thief_pos)
+            if guard.update(vault, thief_pos if visible else NOWHERE, alert_level, last_known_pos):
+                seen_by_guard = True
+        self._make_sure_someone_responds(alert_level, last_known_pos)
+        self._count_down(vault)
+        return seen_by_camera, seen_by_guard
+
+    def _count_down(self, vault):
+        self.stun = [max(0, ticks - 1) for ticks in self.stun]
+        if self.jam > 0:
+            self.jam -= 1
+            if self.jam == 0:
+                for camera in self.cameras:
+                    camera.refresh_view(vault)
+        if self.smoke is not None:
+            self.smoke[2] -= 1
+            if self.smoke[2] <= 0:
+                self.smoke = None
+
+    def guard_is_touching(self, thief_pos, vault=None):
+        """Like the original, but a stunned guard cannot grab anyone."""
+        for index, guard in enumerate(self.guards):
+            if self.stun[index] > 0:
+                continue
+            dx = abs(guard.x - thief_pos[0])
+            dy = abs(guard.y - thief_pos[1])
+            if dx + dy <= 1:
+                return True
+            if dx == 1 and dy == 1 and (vault is None or _corner_is_open(vault, guard.position, thief_pos)):
+                return True
+        return False
+
+    # -- things the thief does to security ---------------------------------
+    def stun_guard(self, index, ticks):
+        self.stun[index] = max(self.stun[index], ticks)
+        self.guards[index].visible_tiles = set()
+
+    def call_off(self):
+        """Every chasing guard gives up and walks back to its route."""
+        for guard in self.guards:
+            if guard.mode == MODE_CHASE:
+                guard.mode = MODE_RETURN
+                guard.target = None
+
+    def lure(self, tile, reach):
+        """Awake guards within 'reach' tiles walk to 'tile' (with their usual A*)."""
+        lured = 0
+        for index, guard in enumerate(self.guards):
+            if self.stun[index] == 0 and manhattan_distance(guard.position, tile) <= reach:
+                guard.send_to(tile)
+                lured += 1
+        return lured
+
+
+class HeistGame(Game):
+    """One campaign job for one thief with one packed kit."""
+
+    def __init__(self, level, thief, kit=(), with_security=True):
+        self.level = level
+        self.character = thief
+        self.kit = list(kit)
+        super().__init__(with_security=with_security, seed=level.seed)
+
+    # -- starting over ------------------------------------------------------
+    def reset(self, seed=None):
+        super().reset(seed)
+        self.thief = HeistThief(*self.vault.start, energy_scale=self.character.energy_scale)
+        self.security = HeistSecurity(self.vault, enabled=self.with_security)
+        self.security.notice_range = self.character.notice_range
+        self.lives = LIVES
+        self.grace = 0
+        self.checkpoint = None              # where the last capture happened
+        self.captures = 0
+        self.charges = {key: 1 for key in self.kit}
+        self.gadgets_used = 0
+        self.move_cooldown = 0              # ticks until the signature move is ready
+        self.moves_used = 0
+        self.pin_fails = 0
+        self.pin_opened = False
+        self.times_seen = 0
+        self.effects = []                   # things the screen should show (see pop_effects)
+        return self.get_state()
+
+    def pop_effects(self):
+        effects, self.effects = self.effects, []
+        return effects
+
+    def get_state(self):
+        state = super().get_state()
+        state["lives"] = getattr(self, "lives", LIVES)
+        return state
+
+    # -- one tick -----------------------------------------------------------
+    def step(self, action, security_action=None):
+        if self.grace > 0:
+            self.grace -= 1
+        if self.move_cooldown > 0:
+            self.move_cooldown -= 1
+        locked_before = len(self.vault.locked_doors)
+        seen_before = self.seen_now
+        result = super().step(action, security_action)
+        if len(self.vault.locked_doors) > locked_before and EVENT_DOOR_RELOCKED not in self.events:
+            self.events.append(EVENT_DOOR_RELOCKED)
+            result[3]["events"].append(EVENT_DOOR_RELOCKED)
+        if self.seen_now and not seen_before:
+            self.times_seen += 1
+        return result
+
+    def _check_caught(self):
+        """A capture costs a life.  Only the last life ends the job."""
+        if self.grace > 0 or not self.security.guard_is_touching(self.thief.position, self.vault):
+            return 0.0
+        self.lives -= 1
+        self.captures += 1
+        self.checkpoint = self.thief.position
+        if self.lives <= 0:
+            self.status = STATUS_CAUGHT
+            self.events.append(EVENT_CAUGHT)
+            return REWARD_CAUGHT
+        self.events.append(EVENT_LIFE_LOST)
+        self._recover_from_capture()
+        return REWARD_CAUGHT / 2
+
+    def _recover_from_capture(self):
+        """See the table at the top of this file."""
+        for index in range(len(self.security.guards)):
+            self.security.stun_guard(index, DAZE_TICKS)
+        self.security.call_off()
+        self.grace = GRACE_TICKS
+        self.alert_level = ALERT_CALM
+        self.alert_timer = 0
+        self.last_known_pos = None
+        self._seen_by_camera_before = False
+        self._seen_by_guard_before = False
+        self.seen_now = False
+        if self.thief.energy < RESCUE_ENERGY:
+            self.thief.energy = RESCUE_ENERGY
+
+    # -- the signature move ---------------------------------------------------
+    def move_ready(self):
+        return self.move_cooldown == 0 and not self.is_over()
+
+    def move_targets(self):
+        """Indexes of the guards the signature move would hit right now."""
+        move = self.character.move
+        x, y = self.thief.position
+        reachable = []
+        for index, guard in enumerate(self.security.guards):
+            distance = manhattan_distance(guard.position, (x, y))
+            if distance <= move["range"] and self.vault.has_line_of_sight(x, y, guard.x, guard.y):
+                reachable.append((distance, index))
+        reachable.sort()
+        if move["area"]:
+            return [index for _distance, index in reachable]
+        return [reachable[0][1]] if reachable else []
+
+    def use_move(self):
+        """Stun the target(s).  Returns the guards hit (an empty list = nobody in reach)."""
+        if not self.move_ready():
+            return []
+        targets = self.move_targets()
+        if not targets:
+            return []
+        for index in targets:
+            self.security.stun_guard(index, self.character.move["stun"])
+        self.move_cooldown = self.character.move["cooldown"]
+        self.moves_used += 1
+        self.effects.append({"kind": "move", "from": self.thief.position,
+                             "targets": [self.security.guards[i].position for i in targets]})
+        return targets
+
+    # -- gadgets ----------------------------------------------------------------
+    def can_use(self, key):
+        return self.charges.get(key, 0) > 0 and not self.is_over()
+
+    def use_gadget(self, key):
+        """Use one charge.  Returns True if the gadget was used."""
+        if not self.can_use(key):
+            return False
+        gadget = GADGETS_BY_KEY[key]
+        position = self.thief.position
+        if key == "smoke":
+            self.security.smoke = [position, gadget.amount, gadget.ticks]
+        elif key == "mouse":
+            target = self._mouse_target()
+            self.security.lure(target, gadget.amount)
+            self.effects.append({"kind": "mouse_run", "from": position, "to": target})
+        elif key == "jammer":
+            self.security.jam = gadget.ticks
+            for camera in self.security.cameras:
+                camera.visible_tiles = set()
+        elif key == "drink":
+            self.thief.restore_energy(gadget.amount)
+        elif key == "id":
+            self.security.call_off()
+            self.alert_level = ALERT_CALM
+            self.alert_timer = 0
+            self.last_known_pos = None
+        elif key == "emp":
+            for index in range(len(self.security.guards)):
+                self.security.stun_guard(index, gadget.ticks)
+            self.security.jam = gadget.ticks
+            for camera in self.security.cameras:
+                camera.visible_tiles = set()
+        self.charges[key] -= 1
+        self.gadgets_used += 1
+        self.effects.append({"kind": key, "at": position, "ticks": gadget.ticks})
+        return True
+
+    def _mouse_target(self):
+        """The mouse runs straight ahead until something stops it (at most 7 tiles)."""
+        dx, dy = self.thief.facing
+        x, y = self.thief.position
+        for _step in range(7):
+            if not self.vault.is_walkable(x + dx, y + dy):
+                break
+            x, y = x + dx, y + dy
+        return (x, y)
+
+    # -- keypad locks -------------------------------------------------------------
+    def pin_door_in_reach(self):
+        """The keypad door, if this job has one, it is still locked and the thief is beside it."""
+        pin = self.level.pin
+        if not pin or self.is_over():
+            return None
+        door = tuple(pin["door"])
+        if door in self.vault.locked_doors and manhattan_distance(door, self.thief.position) == 1:
+            return door
+        return None
+
+    def try_pin(self, code):
+        """Type a code into the keypad.  A wrong code wakes the building up."""
+        door = self.pin_door_in_reach()
+        if door is None:
+            return False
+        if str(code) == self.level.pin_code:
+            self.vault.unlock_door(*door)
+            self.relocked_doors.pop(door, None)
+            self.security.refresh_views(self.vault)
+            self.pin_opened = True
+            self.events = [EVENT_DOOR_UNLOCKED, EVENT_PIN_OPENED]
+            self.effects.append({"kind": "pin_open", "at": door})
+            return True
+        self.pin_fails += 1
+        self.alert_level = min(ALERT_ALARM, self.alert_level + 1)
+        if self.alert_level == ALERT_ALARM:
+            self.alert_timer = ALARM_HOLD_TICKS
+            self.last_known_pos = self.thief.position
+        else:
+            self.alert_timer = SUSPICIOUS_HOLD_TICKS
+        self.effects.append({"kind": "pin_wrong", "at": door})
+        return False

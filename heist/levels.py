@@ -1,0 +1,425 @@
+"""
+levels.py - The eight jobs of the campaign.
+
+Each job is a hand-built 28 x 16 vault.  The wall letters only choose the
+paint ("t" teal, "p" pink, "#" the outer frame); for the game rules every one
+of them is an ordinary wall.  Doors, locks and the exit are part of the map.
+Everything else (start, key, loot, energy, guards, cameras) is listed next to
+the map so a job can be re-balanced without redrawing it.
+
+HOW THE REST OF THE PROJECT SEES A JOB
+The Thief AI, the Trap Detector and the route follower all rebuild the map
+from the *seed* in the game state (Vault(seed=...)).  So every job has its own
+seed (900001 ... 900008) and install() teaches the vault generator that these
+seeds mean "this hand-built job".  Any other seed still builds the generated
+vault it always did.  Nothing in environment/ is edited: install() wraps one
+function, generate_vault_data, and passes every other seed straight through.
+A nice side effect: type seed 900004 on a Lab setup screen and the Algorithm
+Race runs on "The Night Shift".
+"""
+
+from environment.vault import (
+    Vault, WALL, START_SYMBOL, KEY_SYMBOL, GOLD_SYMBOL, GEM_SYMBOL, ENERGY_SYMBOL,
+)
+
+SEED_BASE = 900000
+PAINT = {"t": "teal", "p": "pink", "#": "frame"}
+
+_L1 = [
+    "############################",
+    "#.....t...........t........#",
+    "#.ttt.d.tt........t.tttt...#",
+    "#.ttt.t.ttt.......t.tttt...#",
+    "#.....p...........t........#",
+    "#tttdtpppppdttttttttttdtppp#",
+    "#..........................#",
+    "#..........................#",
+    "#pppppttdttDttttttpdppppttt#",
+    "#........t........p........#",
+    "#.pppp...t........p...ppt..#",
+    "#.p..p...t........p....pt..#",
+    "#....t...t.....pp.t........#",
+    "#....E...t.....pp.t........#",
+    "#........t........t........#",
+    "############################",
+]
+
+_L2 = [
+    "############################",
+    "#........t........t........#",
+    "#.tttt...t.tp.....t.ttttt..#",
+    "#.tttt...t.tp.....t.ttt....#",
+    "#........p........t........#",
+    "#tttttppdpppttdtttttdtttppp#",
+    "#..........................#",
+    "#..........................#",
+    "#pdpppttdtttttDttDppppppdtt#",
+    "#.....t.....Et......p......#",
+    "#.pp..d......t.ttt..p......#",
+    "#.....t.ttt..t.ttt..p......#",
+    "#..tt.t.ttt..p.p....t.t....#",
+    "#.....t.ttt..p......t.t....#",
+    "#.....t......p......t......#",
+    "############################",
+]
+
+_L3 = [
+    "############################",
+    "#......t........t.....p....#",
+    "#.p....t..tttt..d.ppp.p.tt.#",
+    "#..ppp.t..tttt..t.....p.tt.#",
+    "#......t........p.....d....#",
+    "#Dttttttttttdppppptttdttttd#",
+    "#..........................#",
+    "#..........................#",
+    "#ttdttpppppdtttttttttdttppp#",
+    "#......p..........t........#",
+    "#......d..pp......t........#",
+    "#...tt.p..pp......t........#",
+    "#...pp.t.ttt......p........#",
+    "#.....Et..........p...ppt..#",
+    "#......t..........p........#",
+    "############################",
+]
+
+_L4 = [
+    "############################",
+    "#.......t.....t.......p....#",
+    "#...pp..d..tt.t.t...p.p.tt.#",
+    "#...pp..t.....t.t...p.p.tt.#",
+    "#.......t.....p.......t....#",
+    "#tttdtttttdtpppppptttdttttD#",
+    "#..........................#",
+    "#..........................#",
+    "#ttttdpppppdttttdtttttttppd#",
+    "#.....p......t....t........#",
+    "#.....p.p....t....t.....ppE#",
+    "#.....p.ppp..t.t..d.....pp.#",
+    "#.....t.ttt..t.t..p........#",
+    "#..p..t......d....p...pp...#",
+    "#.....t......t....p........#",
+    "############################",
+]
+
+_L5 = [
+    "############################",
+    "#......t.........t....d....#",
+    "#.p....t..ttttt..t.pp.p.tt.#",
+    "#.p....t..ttt....t.pp.p.t..#",
+    "#......t.........p....t....#",
+    "#tDtttttttttpdpppptttdtttdt#",
+    "#..........................#",
+    "#..........................#",
+    "#tttdtppppppdttttttttdttppp#",
+    "#.........p......t.........#",
+    "#....tp...p..ttt.t.........#",
+    "#....tp...p.tttt.t.....tp..#",
+    "#...pp....t......t.....pt..#",
+    "#...pp....t......t.....p...#",
+    "#E........t......t.........#",
+    "############################",
+]
+
+_L6 = [
+    "############################",
+    "#......p......t......t.....#",
+    "#....t.p......t.t....t.....#",
+    "#....t.p......t.t....d.....#",
+    "#E...p.t.ttt..t......p.ptt.#",
+    "#......t......t......p.....#",
+    "#ppdpptttDttttttttppdppdttt#",
+    "#..........................#",
+    "#..........................#",
+    "#ttttttdttttdpppppttttttttd#",
+    "#..........d.......d.......#",
+    "#....tttt..t.......t.......#",
+    "#..........p.ttttt.t...tpp.#",
+    "#..........p.ttt...t.ttt...#",
+    "#..........p.......t.......#",
+    "############################",
+]
+
+_L7 = [
+    "############################",
+    "#......d......p......t.....#",
+    "#......t..ttp.p.pp...t.ttt.#",
+    "#....t.t..ttp.p......t..tt.#",
+    "#......p......t......t.....#",
+    "#ttdttppppppdtttttdtttttppD#",
+    "#..........................#",
+    "#..........................#",
+    "#pppdptttttdttttttpppppptdt#",
+    "#........t........p........#",
+    "#........t........d.p...E..#",
+    "#........t........p.p......#",
+    "#.ttt....t.tp.....t........#",
+    "#........t.tpp....t........#",
+    "#........t........t........#",
+    "############################",
+]
+
+_L8 = [
+    "############################",
+    "#....t...E.t......t........#",
+    "#....d.ttt.t.pp...t...t....#",
+    "#.tt.t.ttt.t......t..ttt...#",
+    "#....t.....p......t........#",
+    "#dttttpdppppttttdttdttttppp#",
+    "#..........................#",
+    "#..........................#",
+    "#Dppppttttttttdtttppppppttd#",
+    "#...........t.....p........#",
+    "#.pp.....tt.t.....p........#",
+    "#........tt.t..t..d....ptt.#",
+    "#...........p..p..t.....tt.#",
+    "#...........p.....t........#",
+    "#...........p.....t........#",
+    "############################",
+]
+
+
+class Level:
+    """One job: the map, what stands on it, and the words around it."""
+
+    def __init__(self, number, name, paint, start, key, gold, gems, energy,
+                 guards, cameras, zones, tagline, brief, teaches, intro=None,
+                 unlocks=None, pin=None, learning_security=False, dark=False,
+                 rival=False, tutorial=()):
+        self.number = number
+        self.seed = SEED_BASE + number
+        self.name = name
+        self.paint = paint                  # rows with t / p / # wall letters
+        self.start = start
+        self.key = key
+        self.gold = list(gold)
+        self.gems = list(gems)
+        self.energy = list(energy)
+        self.guard_routes = [list(route) for route in guards]
+        self.camera_setups = [dict(x=x, y=y, directions=list(d)) for x, y, d in cameras]
+        self.zones = list(zones)
+        self.tagline = tagline              # one line under the name
+        self.brief = brief                  # the mission text on the briefing card
+        self.teaches = teaches              # what is new in this job
+        self.intro = intro or []            # speech lines shown when the job starts
+        self.unlocks = unlocks              # gadget unlocked by finishing the job
+        self.pin = pin                      # None or {"door": (x, y), "clues": [(text, digit), ...]}
+        self.learning_security = learning_security
+        self.dark = dark
+        self.rival = rival
+        self.tutorial = list(tutorial)      # [(trigger, text), ...] shown once in order
+
+    def layout(self):
+        """The rows in the letters environment/vault.py understands."""
+        rows = [list(row.replace("t", WALL).replace("p", WALL)) for row in self.paint]
+
+        def put(tile, symbol):
+            rows[tile[1]][tile[0]] = symbol
+
+        put(self.start, START_SYMBOL)
+        put(self.key, KEY_SYMBOL)
+        for tile in self.gold:
+            put(tile, GOLD_SYMBOL)
+        for tile in self.gems:
+            put(tile, GEM_SYMBOL)
+        for tile in self.energy:
+            put(tile, ENERGY_SYMBOL)
+        return ["".join(row) for row in rows]
+
+    def vault_data(self):
+        """The same dictionary vault_generator.generate_vault_data() returns."""
+        return {"layout": self.layout(), "restricted_zones": list(self.zones),
+                "guard_routes": [list(route) for route in self.guard_routes],
+                "camera_setups": [dict(setup) for setup in self.camera_setups]}
+
+    def build_vault(self):
+        return Vault(seed=self.seed)
+
+    def wall_paint(self, x, y):
+        return PAINT.get(self.paint[y][x], "frame")
+
+    @property
+    def pin_code(self):
+        return "".join(str(digit) for _clue, digit in self.pin["clues"]) if self.pin else ""
+
+
+LEVELS = [
+    Level(1, "Payday", _L1, start=(1, 1), key=(25, 3), gold=[(13, 11)], gems=[(16, 10)],
+          energy=[(13, 3), (22, 12)],
+          guards=[[(25, 7), (2, 7), (2, 6), (25, 6)]], cameras=[], zones=[(10, 9, 17, 14)],
+          tagline="One bank. One guard. One very motivated graduate.",
+          brief="Find the gold key, open the red lock, take anything shiny and walk out "
+                "of the green door like you work here.",
+          teaches="Moving, keys, loot and the exit",
+          intro=["First day on the job.", "Technically, first day on any job."],
+          unlocks="smoke",
+          tutorial=[("start", "Move with WASD or the arrow keys. Or click a tile and let A* walk you there."),
+                    ("moved", "The gold KEY opens the red lock. Press G to see the route."),
+                    ("key_collected", "Got it. Now the red lock, in the middle of the hallway."),
+                    ("door_unlocked", "Grab the loot. One piece is enough. Two is a career."),
+                    ("loot_collected", "Now leave. The green EXIT is bottom left."),
+                    ("spotted_by_guard", "He saw you! Break his line of sight or press Q for your signature move.")]),
+    Level(2, "Paper Trail", _L2, start=(25, 13), key=(2, 1), gold=[(18, 13)], gems=[(19, 11)],
+          energy=[(15, 3), (3, 13)],
+          guards=[[(3, 7), (24, 7), (24, 6), (3, 6)]],
+          cameras=[(1, 6, ["right", "down"]), (19, 14, ["left", "up"]), (8, 1, ["left", "down"])],
+          zones=[(14, 9, 19, 14), (19, 1, 26, 4)],
+          tagline="The archive branch. Somebody has to audit it.",
+          brief="Cameras sweep in a pattern. Watch the purple beam, count the beat, "
+                "and cross when it looks away.",
+          teaches="Security cameras and your first gadget",
+          intro=["Cameras. Great.", "Smile. Actually, don't."],
+          unlocks="mouse",
+          tutorial=[("start", "Purple beams are cameras. They turn every couple of seconds."),
+                    ("moved", "Press 1 to pop SMOKE. Nobody can see you inside the cloud."),
+                    ("spotted_by_camera", "Caught on camera: the alarm is up and guards know where you were.")]),
+    Level(3, "Red Tape", _L3, start=(24, 10), key=(19, 3), gold=[(5, 1)], gems=[(3, 2)],
+          energy=[(13, 1), (13, 9)],
+          guards=[[(2, 6), (25, 6), (25, 7), (2, 7)], [(9, 13), (16, 13), (16, 14), (9, 14)]],
+          cameras=[(21, 1, ["left", "down"]), (6, 4, ["left", "up"]), (26, 7, ["left", "up"])],
+          zones=[(1, 1, 6, 4), (17, 1, 21, 4)],
+          tagline="Head office. Every door needs a form. You have none.",
+          brief="Red floors are restricted. Step on one and the building gets "
+                "suspicious, and suspicious guards walk faster.",
+          teaches="Restricted zones and the alert meter",
+          intro=["Authorised personnel only.", "I authorise myself."],
+          unlocks="jammer",
+          tutorial=[("start", "Red floor = restricted. Standing on it raises the alert meter."),
+                    ("entered_restricted", "SUSPICIOUS: guards patrol faster until things calm down."),
+                    ("moved", "Press 2 to wind up the MOUSE. Guards cannot resist a squeak.")]),
+    Level(4, "The Night Shift", _L4, start=(11, 1), key=(25, 14), gold=[(23, 2)], gems=[(26, 1)],
+          energy=[(5, 12), (10, 3), (15, 9)],
+          guards=[[(2, 6), (24, 6), (24, 7), (2, 7)], [(19, 4), (17, 4), (17, 1), (19, 1)],
+                  [(19, 9), (22, 9), (22, 12), (19, 12)]],
+          cameras=[(23, 4, ["up", "right"]), (26, 6, ["left", "down"]), (13, 4, ["left", "up"])],
+          zones=[(15, 1, 21, 4), (23, 1, 26, 4)],
+          tagline="Three guards, one flask of chai, zero patience.",
+          brief="Three guards work nights. When one sees you they all come, and they "
+                "plan their chase with the same A* you use.",
+          teaches="Chases, and guards that plan routes",
+          intro=["Ammi thinks this is a night shift.", "She is not wrong."],
+          unlocks="drink"),
+    Level(5, "Cold Cash", _L5, start=(24, 9), key=(26, 3), gold=[(4, 3)], gems=[(5, 1)],
+          energy=[(14, 3), (7, 12)],
+          guards=[[(2, 7), (25, 7), (25, 6), (2, 6)], [(8, 1), (16, 1), (16, 4), (8, 4)],
+                  [(18, 12), (22, 12), (22, 14), (18, 14)]],
+          cameras=[(1, 1, ["right", "down"]), (26, 6, ["left", "down"]), (23, 4, ["up", "right"])],
+          zones=[(1, 1, 6, 4), (23, 1, 26, 4)],
+          tagline="Frozen assets. Literally.",
+          brief="The key is a long walk past a camera. Or stand at the red lock, "
+                "press E and crack the keypad. It only asks things a CS graduate knows.",
+          teaches="Keypad locks: skip the key if you know your DSA",
+          intro=["A keypad.", "Finally, a technical interview I can pass."],
+          unlocks="id",
+          pin={"door": (2, 5), "clues": [
+              ("Children a binary tree node may have, at most", 2),
+              ("log2(8). No calculator, this is a robbery", 3),
+              ("The index of the first element, if you are civilised", 0)]},
+          tutorial=[("start", "This vault has a keypad. Walk to the red lock and press E, or fetch the key.")]),
+    Level(6, "The Exchange", _L6, start=(24, 14), key=(18, 2), gold=[(12, 2)], gems=[(8, 1)],
+          energy=[(24, 2), (15, 11)],
+          guards=[[(2, 7), (25, 7), (25, 8), (2, 8)], [(1, 12), (9, 12), (9, 14), (1, 14)],
+                  [(17, 1), (19, 1), (19, 5), (17, 5)]],
+          cameras=[(13, 1, ["left", "down"]), (6, 1, ["left", "down"]), (1, 8, ["right", "up"])],
+          zones=[(8, 1, 13, 5), (15, 1, 20, 5)],
+          tagline="Buy low. Run fast.",
+          brief="This branch replaced its security chief with a learning AI. It was "
+                "trained with Q-learning against thieves like you: it re-locks doors "
+                "behind you and sends guards where you were last seen.",
+          teaches="A building that learned to fight back",
+          intro=["The security here is an AI.", "Of course it is. It took that job too."],
+          unlocks="emp", learning_security=True,
+          tutorial=[("start", "The Security AI is real: a trained Q-table picks its move every tick."),
+                    ("door_relocked", "It locked the door behind you. Locks time out. Stay calm, or use the keycard.")]),
+    Level(7, "Blackout", _L7, start=(2, 14), key=(8, 4), gold=[(22, 1)], gems=[(23, 3)],
+          energy=[(2, 2), (21, 13)],
+          guards=[[(25, 6), (2, 6), (2, 7), (25, 7)], [(16, 9), (16, 11), (10, 11), (10, 9)],
+                  [(17, 3), (20, 3), (20, 4), (17, 4)]],
+          cameras=[(13, 1, ["left", "down"]), (22, 4, ["up", "right"]), (1, 7, ["right", "up"])],
+          zones=[(8, 1, 13, 4), (22, 1, 26, 4)],
+          tagline="Bijli gayi. Guards did not.",
+          brief="Load-shedding. You see only what is near you, plus every torch and "
+                "camera beam. Press G: A* never needed the lights on.",
+          teaches="Darkness: navigate by torchlight and by algorithm",
+          intro=["Power cut.", "For once, load-shedding is on my side."],
+          unlocks=None, dark=True,
+          tutorial=[("start", "Lights out. Guards' torches still show. Press G to see the A* route in the dark.")]),
+    Level(8, "The Last Cache", _L8, start=(14, 4), key=(25, 2), gold=[(10, 13)], gems=[(5, 12)],
+          energy=[(2, 1), (22, 13), (15, 13)],
+          guards=[[(2, 6), (25, 6), (25, 7), (2, 7)], [(4, 9), (8, 9), (8, 13), (4, 13)],
+                  [(26, 1), (26, 4), (20, 4), (20, 1)], [(19, 13), (25, 13), (25, 14), (19, 14)]],
+          cameras=[(11, 9, ["left", "down"]), (26, 7, ["left", "up"]), (6, 1, ["right", "down"]),
+                   (19, 4, ["up", "right"])],
+          zones=[(1, 9, 11, 14), (19, 1, 26, 4)],
+          tagline="The bank that hired an AI instead of you.",
+          brief="Head office. The Security AI runs the building, and the bank's other "
+                "new hire, the AI that got your job, is robbing the same vault on its "
+                "own copy of the heist. Escape before it does.",
+          teaches="Everything, and a rival who never sleeps",
+          intro=["JOB APPLICATION 127 sends its regards.", "Regards returned. With interest."],
+          unlocks=None, learning_security=True, rival=True,
+          pin={"door": (1, 8), "clues": [
+              ("Stack push, push, pop. Items left", 1),
+              ("Edges in a tree with 5 nodes", 4),
+              ("Worst-case comparisons, binary search over 8 sorted items", 4)]},
+          tutorial=[("start", "The blue ghost is the trained Thief AI playing this same job. Beat it out.")]),
+]
+
+LEVELS_BY_SEED = {level.seed: level for level in LEVELS}
+LEVELS_BY_NUMBER = {level.number: level for level in LEVELS}
+
+
+def level_for_seed(seed):
+    return LEVELS_BY_SEED.get(seed)
+
+
+def install():
+    """
+    Teach the vault generator the campaign seeds (see the top of this file).
+    Safe to call more than once.
+    """
+    from environment import vault_generator
+    current = vault_generator.generate_vault_data
+    if getattr(current, "knows_campaign", False):
+        return
+    def generate_vault_data(seed, *args, **kwargs):
+        level = LEVELS_BY_SEED.get(seed)
+        if level is not None:
+            return level.vault_data()
+        return current(seed, *args, **kwargs)
+    generate_vault_data.knows_campaign = True
+    generate_vault_data.__doc__ = current.__doc__
+    vault_generator.generate_vault_data = generate_vault_data
+
+
+def daily_level(day=None):
+    """
+    Today's "Daily Heist": a vault from the project's seeded generator.  The seed
+    is the date (20261221), so everybody gets the same vault on the same day
+    and a new one tomorrow, with no server involved.
+    """
+    import datetime
+    from environment.vault import DOOR, LOCKED_DOOR, EXIT
+    day = day or datetime.date.today()
+    seed = day.year * 10000 + day.month * 100 + day.day
+    vault = Vault(seed=seed)
+    paint = []
+    for y, row in enumerate(vault.grid):
+        letters = ""
+        for x, tile in enumerate(row):
+            edge = x in (0, vault.width - 1) or y in (0, vault.height - 1)
+            if tile == WALL:
+                letters += "#" if edge else ("p" if (x // 3 + y // 2 + seed) % 3 == 0 else "t")
+            else:
+                letters += tile if tile in (DOOR, LOCKED_DOOR, EXIT) else "."
+        paint.append(letters)
+    level = Level(0, "Daily Heist", paint, start=vault.start, key=vault.start, gold=[], gems=[],
+                  energy=[], guards=vault.guard_routes,
+                  cameras=[(c["x"], c["y"], c["directions"]) for c in vault.camera_setups],
+                  zones=vault.restricted_zones,
+                  tagline=day.strftime("%d %B %Y") + ". A new vault every day, the same for everyone.",
+                  brief="Today's vault was built by the seeded generator. Nobody designed "
+                        "it, nobody has seen it, and the validator promises it can be done.",
+                  teaches="A fresh vault from seed " + str(seed))
+    level.seed = seed
+    level.daily = True
+    return level

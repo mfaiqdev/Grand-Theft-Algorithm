@@ -61,6 +61,11 @@ def main():
     audio.start(app.settings)                   # no sound card? the game simply stays silent
     audio.preload()
     app.start_product()                         # the campaign home screen
+    if app.settings.get("fullscreen"):
+        try:
+            pygame.display.toggle_fullscreen()
+        except pygame.error:
+            pass
     if not app.settings.get("story_seen"):
         app.show_comic()                        # first launch: tell the story once
     app.run()

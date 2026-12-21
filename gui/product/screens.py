@@ -36,10 +36,11 @@ class HomeScreen(Screen):
                    ("AI & DSA LAB", "lab"), ("THE CAREER PLAN", "story"), ("HOW TO PLAY", "how")]
         self.buttons = [Button(label, action, (CX - 190, 288 + index * 54, 380, 44), size=25, primary=index == 0)
                         for index, (label, action) in enumerate(entries)]
-        self.buttons += [Button("TROPHIES", "trophies", (40, 650, 160, 40), size=20),
-                         Button("SETTINGS", "settings", (212, 650, 160, 40), size=20),
-                         Button("CREDITS", "credits", (WINDOW_WIDTH - 372, 650, 160, 40), size=20),
-                         Button("QUIT", "quit", (WINDOW_WIDTH - 200, 650, 160, 40), size=20)]
+        self.buttons += [Button("CAREER", "career", (40, 650, 140, 40), size=20),
+                         Button("TROPHIES", "trophies", (190, 650, 140, 40), size=20),
+                         Button("SETTINGS", "settings", (WINDOW_WIDTH - 480, 650, 140, 40), size=20),
+                         Button("CREDITS", "credits", (WINDOW_WIDTH - 330, 650, 140, 40), size=20),
+                         Button("QUIT", "quit", (WINDOW_WIDTH - 180, 650, 140, 40), size=20)]
 
     def on_action(self, action):
         app = self.app
@@ -57,6 +58,8 @@ class HomeScreen(Screen):
             app.show_how(self)
         elif action == "trophies":
             app.show_trophies()
+        elif action == "career":
+            app.show_career()
         elif action == "settings":
             app.show_settings(self)
         elif action == "credits":
@@ -258,6 +261,8 @@ class JobsScreen(Screen):
             kit.text(surface, f"{level.number:02d}", 17, kit.YELLOW, (card.x + 30, card.y + 28), family="comic")
             if progress.is_cleared(level.number):
                 kit.stars(surface, progress.stars(level.number), (card.right - 52, card.y + 30), 10, 2)
+                medals = progress.medal_count(level.number)
+                kit.text(surface, f"{medals}/3 medals", 12, kit.CREAM, (card.right - 52, card.y + 132), outline=kit.INK)
             kit.text(surface, level.name.upper(), 23, kit.INK if open_job else (120, 104, 110),
                      (card.centerx, card.bottom - 24), family="comic")
         level = LEVELS[self.selected] if self.selected < len(LEVELS) else None

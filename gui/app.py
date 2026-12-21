@@ -71,18 +71,21 @@ class App:
 
     def show_main_menu(self):
         """The original menu.  In the campaign build it is the "AI & DSA Lab"."""
-        screen = MainMenuScreen(self)
         if self.product:
-            screen.buttons[-1].label = "Back to the Game"
-        self.show(screen)
+            from gui.product.lab import LabScreen
+            self.show(LabScreen(self))                  # the planning room, in the campaign's look
+        else:
+            self.show(MainMenuScreen(self))
 
     # -- the campaign ("Cache Me If You Can") ----------------------------------
     def start_product(self, progress=None):
         """Switch the campaign on and open its home screen (main.py calls this)."""
         from heist.progress import Progress
         from gui.product.screens import HomeScreen
+        from gui.product.career import apply_settings
         self.product = True
         self.progress = progress or Progress()
+        apply_settings(self.settings)
         self.screen = HomeScreen(self)
         self._enter(self.screen)
 
@@ -149,7 +152,19 @@ class App:
         self.show(HelpScreen(self, previous))
 
     def show_settings(self, previous=None):
-        self.show(SettingsScreen(self, previous or self.screen))
+        if self.product:
+            from gui.product.career import SettingsScreen as ProductSettings
+            self.show(ProductSettings(self, previous))
+        else:
+            self.show(SettingsScreen(self, previous or self.screen))
+
+    def show_career(self):
+        from gui.product.career import CareerScreen
+        self.show(CareerScreen(self))
+
+    def show_compare(self, job=0):
+        from gui.product.lab import CompareScreen
+        self.show(CompareScreen(self, job))
 
     def show_story(self):
         self.show(StoryScreen(self))

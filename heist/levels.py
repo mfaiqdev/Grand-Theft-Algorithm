@@ -209,6 +209,8 @@ class Level:
         self.tutorial = list(tutorial)      # [(trigger, text), ...] shown once in order
         # Load-shedding: (first tick, ticks it lasts, ticks from one cut to the next), or None.
         # During a cut the screen is dark except for guards, cameras and their beams.
+        # The first cut comes within 8 seconds, sooner than even a perfect run can
+        # finish, and the next one follows 10 to 15 seconds after the lights return.
         self.power_cut = power_cut
 
     def layout(self):
@@ -271,7 +273,7 @@ LEVELS = [
                 "and cross when it looks away.",
           teaches="Security cameras, your first gadget and load-shedding",
           intro=["Cameras. Great.", "Smile. Actually, don't."],
-          unlocks="mouse", power_cut=(140, 48, 340),
+          unlocks="mouse", power_cut=(64, 40, 160),
           tutorial=[("start", "Purple beams are cameras. They turn every couple of seconds."),
                     ("moved", "Press 1 to pop SMOKE. Nobody can see you inside the cloud."),
                     ("power_out", "Load-shedding! Only guards, cameras and their beams show until the power is back."),
@@ -302,7 +304,7 @@ LEVELS = [
                 "plan their chase with the same A* you use.",
           teaches="Chases, and guards that plan routes",
           intro=["Ammi thinks this is a night shift.", "Ammi ko bola hai night shift hai. Jhoot bhi nahi bola."],
-          unlocks="drink", power_cut=(110, 56, 300)),
+          unlocks="drink", power_cut=(40, 48, 144)),
     Level(5, "Cold Cash", _L5, start=(24, 9), key=(26, 3), gold=[(4, 3)], gems=[(5, 1)],
           energy=[(14, 3), (7, 12)],
           guards=[[(2, 7), (25, 7), (25, 6), (2, 6)], [(8, 1), (16, 1), (16, 4), (8, 4)],
@@ -314,7 +316,7 @@ LEVELS = [
                 "press E and crack the keypad. It only asks things a CS graduate knows.",
           teaches="Keypad locks: skip the key if you know your DSA",
           intro=["A keypad.", "Finally, a technical interview I can pass."],
-          unlocks="id", power_cut=(150, 56, 330),
+          unlocks="id", power_cut=(56, 48, 152),
           pin={"door": (2, 5), "clues": [
               ("Children a binary tree node may have, at most", 2),
               ("log2(8). No calculator, this is a robbery", 3),
@@ -332,7 +334,7 @@ LEVELS = [
                 "behind you and sends guards where you were last seen.",
           teaches="A building that learned to fight back",
           intro=["The security here is an AI.", "Of course it is. It took that job too."],
-          unlocks="emp", learning_security=True, power_cut=(130, 64, 310),
+          unlocks="emp", learning_security=True, power_cut=(44, 48, 136),
           tutorial=[("start", "The Security AI is real: a trained Q-table picks its move every tick."),
                     ("door_relocked", "It locked the door behind you. Locks time out. Stay calm, or use the keycard.")]),
     Level(7, "Blackout", _L7, start=(2, 14), key=(8, 4), gold=[(22, 1)], gems=[(23, 3)],
@@ -361,7 +363,7 @@ LEVELS = [
                 "own copy of the heist. Escape before it does.",
           teaches="Everything, and a rival who never sleeps",
           intro=["JOB APPLICATION 127 sends its regards.", "Regards returned. With interest."],
-          unlocks=None, learning_security=True, rival=True, power_cut=(120, 64, 280),
+          unlocks=None, learning_security=True, rival=True, power_cut=(40, 56, 136),
           pin={"door": (1, 8), "clues": [
               ("Stack push, push, pop. Items left", 1),
               ("Edges in a tree with 5 nodes", 4),
@@ -433,7 +435,7 @@ def daily_level(day=None):
                   tagline=day.strftime("%d %B %Y") + ". A new vault every day, the same for everyone.",
                   brief="Today's vault was built by the seeded generator. Nobody designed "
                         "it, nobody has seen it, and the validator promises it can be done.",
-                  teaches="A fresh vault from seed " + str(seed), power_cut=(140, 56, 320))
+                  teaches="A fresh vault from seed " + str(seed), power_cut=(48, 48, 144))
     level.seed = seed
     level.daily = True
     return level

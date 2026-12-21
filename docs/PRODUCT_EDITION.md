@@ -94,8 +94,10 @@ layouts, menu mock-ups).
 * **Gadgets** (one use each per job): Smoke, Mouse, Jammer, Drink, Keycard, EMP.
   A new gadget packs itself if a pocket is free; otherwise the kit is exactly
   what was packed on the Toolkit screen.
-* **Power cuts** (jobs 2, 4, 5, 6, 8 and the Daily Heist). At fixed ticks the
-  lights fail for 6 to 8 seconds, after a short flicker. The thief then sees
+* **Power cuts** (jobs 2, 4, 5, 6, 8 and the Daily Heist). The first cut
+  comes 5 to 8 seconds into the job, sooner than a perfect run can finish;
+  the lights stay off for 5 to 7 seconds after a short flicker, and go again
+  10 to 15 seconds after they return. The thief then sees
   only itself, the guards with about two tiles of floor around them, the
   cameras, and whatever the torch and camera beams fall on. `G` still draws
   the route. Only the picture changes: a test plays the same moves with and

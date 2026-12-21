@@ -372,6 +372,18 @@ class PowerCutTests(unittest.TestCase):
         finally:
             level.power_cut = saved
 
+    def test_power_cuts_come_early_and_often(self):
+        """Nobody finishes before the first cut, and the wait for the next one is short."""
+        for level in LEVELS + [daily_level()]:
+            if not level.power_cut:
+                continue
+            first, length, every = level.power_cut
+            self.assertGreater(first, POWER_WARNING_TICKS, level.name)      # room for the flicker
+            self.assertLessEqual(first, 64, level.name)                     # within 8 seconds
+            self.assertLess(first, rating.par_steps(level), level.name)     # before a perfect run ends
+            self.assertLessEqual(every, 160, level.name)                    # again within 20 seconds
+            self.assertGreaterEqual(every - length, 80, level.name)         # but 10 seconds of light between
+
     def test_which_jobs_have_power_cuts(self):
         for number in (1, 3, 7):
             self.assertIsNone(LEVELS_BY_NUMBER[number].power_cut)

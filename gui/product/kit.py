@@ -179,10 +179,11 @@ def sunburst(colour=TEAL, dark=None):
             for x in range((y // 14 % 2) * 7, WINDOW_WIDTH, 14):
                 pygame.draw.circle(dots, (0, 0, 0, 16), (x, y), 2)
         image.blit(dots, (0, 0))
-        vignette = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-        for step in range(12):
-            pygame.draw.rect(vignette, (0, 0, 0, 7), (0, 0, WINDOW_WIDTH, WINDOW_HEIGHT), 14 + step * 14)
-        image.blit(vignette, (0, 0))
+        # A little darker towards the corners.  fx.vignette grows smoothly with the
+        # distance from the middle (an oval).  This used to be twelve rectangles laid
+        # inside each other, and their edges showed as a faint box round whatever
+        # stood in the middle of the screen.
+        image.blit(fx.vignette((WINDOW_WIDTH, WINDOW_HEIGHT), 84), (0, 0))
         return image
     return remember(("burst", colour, dark), build)
 

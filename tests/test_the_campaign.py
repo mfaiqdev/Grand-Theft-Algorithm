@@ -1577,6 +1577,19 @@ class ScreenTests(unittest.TestCase):
         for y in (30, 120, 220, 420, 560, 690):
             self.assertLess(step((cx - 3, y), (cx + 3, y)), 30, y)
 
+    def test_backdrop_darkens_smoothly_with_no_frame(self):
+        """The edge darkening was twelve nested rectangles: their edges showed as a box behind the credits."""
+        from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+        burst = kit.sunburst(kit.PLUM, kit.PLUM)        # one flat colour: only the darkening and the dots remain
+        for y in range(4, WINDOW_HEIGHT - 4):           # down a column: never more than a dot's worth at once
+            a, b = burst.get_at((101, y)), burst.get_at((101, y + 1))
+            self.assertLessEqual(sum(abs(a[c] - b[c]) for c in range(3)), 12, y)
+        for x in range(4, WINDOW_WIDTH - 4):
+            a, b = burst.get_at((x, 101)), burst.get_at((x + 1, 101))
+            self.assertLessEqual(sum(abs(a[c] - b[c]) for c in range(3)), 12, x)
+        middle, corner = burst.get_at((640, 320)), burst.get_at((3, 3))
+        self.assertGreater(sum(middle[:3]), sum(corner[:3]))        # and it does still get darker
+
     def test_credits_headings_are_not_dark_bars(self):
         """An outline round narrow letters closes the gaps: the line became a bar, like a box round the text."""
         self.app.show_credits()

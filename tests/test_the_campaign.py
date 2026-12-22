@@ -1548,6 +1548,49 @@ class ScreenTests(unittest.TestCase):
         self.assertLessEqual(screen.BOTTOM, screen.GROUND - tallest)        # the text ends above their heads
         self.frames(200)                                        # far enough for every line to pass
 
+    def test_buttons_and_cards_have_smooth_edges(self):
+        from gui import fx
+        box = fx.smooth_box((120, 40), kit.CREAM, kit.INK, radius=12, width=3)
+        self.assertEqual(box.get_size(), (120, 40))
+        self.assertIs(box, fx.smooth_box((120, 40), kit.CREAM, kit.INK, radius=12, width=3))    # built once
+        self.assertEqual(box.get_at((0, 0))[3], 0)                      # outside the corner: clear
+        self.assertEqual(tuple(box.get_at((60, 20)))[:3], kit.CREAM)    # the middle: the fill
+        self.assertEqual(tuple(box.get_at((60, 1))), kit.INK + (255,))  # the outline
+        corner = [box.get_at((x, y))[3] for x in range(6) for y in range(6)]
+        self.assertTrue(any(0 < alpha < 255 for alpha in corner))       # part-covered pixels on the curve
+        plain = fx.smooth_box((120, 40), kit.CREAM, radius=12)          # no outline: no dark rim either
+        rim = [tuple(plain.get_at((x, 2))) for x in range(120) if 0 < plain.get_at((x, 2))[3] < 255]
+        self.assertTrue(rim and all(sum(pixel[:3]) > 600 for pixel in rim))
+        self.app.show_home()
+        self.frames(3)
+
+    def test_backdrop_has_no_level_or_upright_line_through_the_middle(self):
+        """Ray edges lying exactly level and upright looked like the sides of a box behind the credits."""
+        from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+        burst = kit.sunburst(kit.TEAL)
+        cx, cy = WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2 - 40
+
+        def step(a, b):         # a ray edge changes every colour by 22; the halftone dots change them by 5
+            return sum(abs(one - other) for one, other in zip(tuple(burst.get_at(a))[:3], tuple(burst.get_at(b))[:3]))
+        for x in (60, 200, 420, 860, 1080, 1220):
+            self.assertLess(step((x, cy - 3), (x, cy + 3)), 30, x)
+        for y in (30, 120, 220, 420, 560, 690):
+            self.assertLess(step((cx - 3, y), (cx + 3, y)), 30, y)
+
+    def test_credits_headings_are_not_dark_bars(self):
+        """An outline round narrow letters closes the gaps: the line became a bar, like a box round the text."""
+        self.app.show_credits()
+        heading = next(words for _down, kind, words in self.app.screen.lines if kind == "head")
+        for words in (heading, "MUHAMMAD FAIQ"):
+            box = kit.text(None, words, 32, kit.YELLOW, (0, 0), family="comic", shadow=kit.INK)
+            image = kit._texts[(words, 32, kit.YELLOW, "comic", None, kit.INK, True)]
+            covered = self.pygame.mask.from_surface(image).count() / float(box.width * box.height)
+            self.assertLess(covered, 0.62, words)
+        source = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "gui", "product", "screens.py"), encoding="utf-8").read()
+        credits = source[source.index("class CreditsScreen"):]
+        self.assertNotIn("outline=", credits)
+
     def test_job_eight_has_one_thief_on_the_board(self):
         """Nobody else robs the vault beside you: not in a normal run, not in the AI walkthrough."""
         level = LEVELS_BY_NUMBER[8]

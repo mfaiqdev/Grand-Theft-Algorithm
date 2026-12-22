@@ -412,7 +412,19 @@ picture made smaller, so they show the same tiles.
 
 **Credits.** One centred column that rolls between two lines and fades at
 both; long lines wrap. The crew and the guard run below the text, never
-through it.
+through it. Two things used to look like a box drawn round the text. The
+headings had an ink outline, and in the narrow heading font an outline closes
+the gaps between the letters, so every heading sat on a dark bar; they have a
+drop shadow now and no outline. And four ray edges of the striped backdrop lay
+exactly level and upright through the middle of the screen; the rays are
+turned by half a ray (`kit.sunburst`), on every screen.
+
+**Smooth edges** (`fx.smooth_box`, `kit.text`). Rounded corners drawn by
+`pygame.draw.rect` are a staircase of whole pixels. Buttons, cards, the
+settings switches and the Lab's buttons are now pictures drawn four times
+larger and reduced, built once for each size and colour. A text outline is
+stamped round a circle (sixteen places, not eight on a square), and a title's
+shadow is one solid block instead of a second copy with notches.
 
 **Considered and deferred.**
 

@@ -262,17 +262,14 @@ class SettingsScreen(Screen):
                 on = bool(settings.get(key))
                 kit.text(surface, label, 20, kit.INK, (row.x + 20, row.centery), "midleft", family="comic")
                 pill = pygame.Rect(row.right - 96, row.y + 8, 76, 28)
-                pygame.draw.rect(surface, kit.INK, pill.inflate(6, 6), border_radius=17)
-                pygame.draw.rect(surface, kit.GREEN if on else (150, 136, 140), pill, border_radius=14)
+                kit.panel(surface, pill.inflate(6, 6), kit.GREEN if on else (150, 136, 140), radius=17, drop=0, width=3)
                 pygame.draw.circle(surface, kit.CREAM, (pill.right - 14 if on else pill.x + 14, pill.centery), 11)
                 kit.text(surface, "ON" if on else "OFF", 13, kit.INK, (pill.x - 12, pill.centery), "midright", family="comic")
         if self.message:
             kit.text(surface, self.message, 17, kit.MINT, (CX, 590), family="bubble")
         for index, button in enumerate(self.buttons):
             if button.action == "ask_reset":
-                pygame.draw.rect(surface, kit.INK, button.rect.move(0, 6), border_radius=12)
-                pygame.draw.rect(surface, kit.YELLOW if index == self.selected else kit.RED, button.rect, border_radius=12)
-                pygame.draw.rect(surface, kit.INK, button.rect, 3, border_radius=12)
+                kit.panel(surface, button.rect, kit.YELLOW if index == self.selected else kit.RED, radius=12, width=3)
                 kit.text(surface, button.label, button.size, kit.INK if index == self.selected else kit.CREAM,
                          button.rect.center, family="comic")
             else:

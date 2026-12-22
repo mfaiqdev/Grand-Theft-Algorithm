@@ -61,12 +61,13 @@ class Button:
         elif self.active:
             fill = COLORS["gold"]
         elif primary:
-            fill = mix_colors((255, 224, 134), COLORS["gold"], glow)
+            fill = mix_colors((255, 224, 134), COLORS["gold"], round(glow * 8) / 8.0)
         else:
-            fill = mix_colors(COLORS["paper"], COLORS["gold"], glow)
-        pygame.draw.rect(screen, ink, rect.move(0, 4), border_radius=9)
-        pygame.draw.rect(screen, fill, rect, border_radius=9)
-        pygame.draw.rect(screen, ink, rect, 2, border_radius=9)
+            fill = mix_colors(COLORS["paper"], COLORS["gold"], round(glow * 8) / 8.0)
+        # Smooth-edged pictures (fx.smooth_box).  The glow moves in eight steps, so a
+        # button has nine pictures at most instead of a new one for every shade.
+        screen.blit(fx.smooth_box(rect.size, ink, radius=9), rect.move(0, 4))
+        screen.blit(fx.smooth_box(rect.size, fill, ink, 9, 2), rect)
         font = get_font(self.font_size, True)
         center = [rect.centerx, rect.centery]
         room = rect.width - 16

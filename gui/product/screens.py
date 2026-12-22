@@ -409,8 +409,7 @@ class HowScreen(Screen):
         kit.title(surface, "HOW TO PLAY", 60, (CX, 50))
         for index, (name, words) in enumerate(HOW_ROWS):
             row = pygame.Rect(90, 96 + index * 54, 1100, 46)
-            pygame.draw.rect(surface, kit.TEAL_DARK, row, border_radius=10)
-            pygame.draw.rect(surface, kit.INK, row, 2, border_radius=10)
+            kit.panel(surface, row, kit.TEAL_DARK, radius=10, drop=0, width=2)
             kit.text(surface, name, 21, kit.YELLOW, (row.x + 100, row.centery), family="comic")
             kit.text(surface, words, 15 if len(words) < 96 else 14, kit.CREAM, (row.x + 210, row.centery), "midleft")
         self.draw_buttons(surface)
@@ -510,10 +509,13 @@ class CreditsScreen(Screen):
             y = top + down
             if not -90 < y < tall + 10:
                 continue
+            # Headings have a drop shadow and no outline.  In this narrow font an outline
+            # closes the gaps between the letters and the line turns into a dark bar
+            # that looks like a box drawn round the text.
             if kind == "title":
-                kit.title(roll, words, 70, (CX, y), anchor="midtop")
+                kit.text(roll, words, 70, kit.YELLOW, (CX, y), "midtop", family="comic", shadow=kit.INK)
             elif kind == "head":
-                kit.text(roll, words, 32, kit.YELLOW, (CX, y), "midtop", family="comic", outline=kit.INK)
+                kit.text(roll, words, 32, kit.YELLOW, (CX, y), "midtop", family="comic", shadow=kit.INK)
             else:
                 kit.text(roll, words, 17, kit.CREAM, (CX, y), "midtop", family="bubble")
         roll.blit(self._fade(), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)

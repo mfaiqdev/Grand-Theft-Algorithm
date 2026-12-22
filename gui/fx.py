@@ -4,6 +4,7 @@ fx.py - Small visual-effect helpers shared by every screen.
 Nothing here knows about the game rules.  It only makes pictures and motion:
 
     gradients, glows, vignettes     cached pictures (never rebuilt per frame)
+    smooth_box                      a rounded box with smooth edges (buttons, cards)
     ease_* / approach               smooth motion that depends on dt
     Particles                       sparks, dust, rain
     Shake                           screen shake
@@ -34,6 +35,35 @@ remember = _remember
 
 def clear_cache():
     _cache.clear()
+
+
+def smooth_box(size, fill, edge=None, radius=12, width=0):
+    """
+    A rounded box as a picture, with smooth edges.
+
+    pygame.draw.rect draws a rounded corner as a staircase of whole pixels,
+    which looks rough on a button and worse once the window is enlarged.  Here
+    the box is drawn several times larger and reduced, so every pixel on the
+    curve gets the right share of colour.  'edge' and 'width' add an outline
+    inside the box.  The picture is remembered: a button is built once.
+    """
+    size = (max(1, int(size[0])), max(1, int(size[1])))
+
+    def build():
+        times = 4 if size[0] * size[1] <= 160000 else 2         # a card that fills the screen needs less
+        big = pygame.Surface((size[0] * times, size[1] * times), pygame.SRCALPHA)
+        outside = edge if (edge is not None and width) else fill
+        big.fill((outside[0], outside[1], outside[2], 0))       # clear, but already the colour of the rim
+        whole = big.get_rect()
+        curve = min(radius * times, min(whole.size) // 2)
+        if edge is not None and width:
+            pygame.draw.rect(big, edge, whole, border_radius=curve)
+            inner = whole.inflate(-2 * width * times, -2 * width * times)
+            pygame.draw.rect(big, fill, inner, border_radius=max(0, curve - width * times))
+        else:
+            pygame.draw.rect(big, fill, whole, border_radius=curve)
+        return pygame.transform.smoothscale(big, size)
+    return _remember(("smooth_box", size, tuple(fill), tuple(edge) if edge is not None else None, radius, width), build)
 
 
 # ---------------------------------------------------------------------------

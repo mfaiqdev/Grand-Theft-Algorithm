@@ -11,6 +11,7 @@ import os
 
 import pygame
 
+from gui import fx
 from gui.audio import audio
 from gui.theme import ASSET_DIR, WINDOW_WIDTH, WINDOW_HEIGHT, get_font
 
@@ -96,14 +97,19 @@ def text(surface, words, size, colour, position, anchor="center", family="ui",
         drop = max(2, size // 12) if shadow else 0
         image = pygame.Surface((body.get_width() + pad * 2 + drop, body.get_height() + pad * 2 + drop),
                                pygame.SRCALPHA)
-        if shadow:
-            image.blit(face.render(str(words), True, shadow), (pad + drop, pad + drop))
+        # Where each copy of the words is stamped: all the way round a circle for an
+        # outline (an even, round edge), or just in place when there is none.
+        ring = [(round(math.cos(math.tau * step / 16) * pad), round(math.sin(math.tau * step / 16) * pad))
+                for step in range(16)] if outline else [(0, 0)]
+        if shadow:                  # the shape slid down and right a pixel at a time: one solid block of depth
+            dark = face.render(str(words), True, shadow)
+            for slide in range(1, drop + 1):
+                for dx, dy in ring:
+                    image.blit(dark, (pad + dx + slide, pad + dy + slide))
         if outline:
             edge = face.render(str(words), True, outline)
-            for dx in (-pad, 0, pad):
-                for dy in (-pad, 0, pad):
-                    if dx or dy:
-                        image.blit(edge, (pad + dx, pad + dy))
+            for dx, dy in ring:
+                image.blit(edge, (pad + dx, pad + dy))
         image.blit(body, (pad, pad))
         return image
     key = (words, size, colour, family, outline, shadow, bold)
@@ -158,9 +164,13 @@ def sunburst(colour=TEAL, dark=None):
         centre = (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2 - 40)
         rays = 28
         reach = 1100
+        # The rays are turned by half a ray.  Without that, four of their edges lie
+        # exactly level and upright through the middle of the screen and read as
+        # the sides of a box drawn behind the text.
+        turn = math.tau / rays / 2
         for ray in range(0, rays, 2):
-            a1 = math.tau * ray / rays
-            a2 = math.tau * (ray + 1) / rays
+            a1 = turn + math.tau * ray / rays
+            a2 = turn + math.tau * (ray + 1) / rays
             pygame.draw.polygon(image, dark_colour, [
                 centre, (centre[0] + math.cos(a1) * reach, centre[1] + math.sin(a1) * reach),
                 (centre[0] + math.cos(a2) * reach, centre[1] + math.sin(a2) * reach)])
@@ -178,12 +188,12 @@ def sunburst(colour=TEAL, dark=None):
 
 
 def panel(surface, rect, fill=CREAM, edge=INK, radius=18, drop=6, width=4):
+    """A card: a rounded box with an ink outline, standing on a dark base ('drop' pixels of it show).
+    Both are smooth-edged pictures (fx.smooth_box), built once for each size and colour."""
     rect = pygame.Rect(rect)
     if drop:
-        pygame.draw.rect(surface, edge, rect.move(0, drop), border_radius=radius)
-    pygame.draw.rect(surface, fill, rect, border_radius=radius)
-    if width:
-        pygame.draw.rect(surface, edge, rect, width, border_radius=radius)
+        surface.blit(fx.smooth_box(rect.size, edge, radius=radius), rect.move(0, drop))
+    surface.blit(fx.smooth_box(rect.size, fill, edge, radius, width), rect)
 
 
 def shade(surface, alpha=150, colour=(20, 12, 28)):
@@ -249,9 +259,7 @@ class Button:
             fill = (255, 222, 130)
         if not self.enabled:
             fill = (150, 136, 140)
-        pygame.draw.rect(surface, INK, self.rect.move(0, 6), border_radius=12)
-        pygame.draw.rect(surface, fill, rect, border_radius=12)
-        pygame.draw.rect(surface, INK, rect, 3, border_radius=12)
+        panel(surface, rect, fill, radius=12, drop=6 - (rect.y - self.rect.y), width=3)     # smooth edges
         colour = INK if self.enabled else (92, 80, 90)
         text(surface, self.label, self.size, colour, rect.center, family="comic")
         if self.hint:

@@ -7,6 +7,7 @@ import math
 
 import pygame
 
+from gui import hires
 from gui.audio import audio
 from gui.product import kit
 from gui.product.kit import Button, Screen
@@ -294,7 +295,7 @@ class JobsScreen(Screen):
             surface.blit(thumb, (card.x + 14, card.y + 12))
             pygame.draw.rect(surface, kit.INK, (card.x + 14, card.y + 12, 238, 136), 3, border_radius=4)
             if not open_job:
-                veil = pygame.Surface((238, 136), pygame.SRCALPHA)
+                veil = kit.remember("locked_job_veil", lambda: hires.Layer((238, 136), pygame.SRCALPHA))
                 veil.fill((30, 18, 38, 215))
                 surface.blit(veil, (card.x + 14, card.y + 12))
                 lock = kit.picture("props/padlock", 40)
@@ -490,7 +491,7 @@ class CreditsScreen(Screen):
         """White, clear at the top and bottom edge: multiplied onto the roll it fades the text there."""
         def build():
             tall = self.BOTTOM - self.TOP
-            mask = pygame.Surface((WINDOW_WIDTH, tall), pygame.SRCALPHA)
+            mask = hires.Layer((WINDOW_WIDTH, tall), pygame.SRCALPHA)
             mask.fill((255, 255, 255, 255))
             for row in range(self.FADE):
                 shade = (255, 255, 255, int(255 * row / float(self.FADE)))
@@ -502,7 +503,7 @@ class CreditsScreen(Screen):
     def draw(self, surface):
         surface.blit(kit.sunburst(kit.TEAL), (0, 0))
         tall = self.BOTTOM - self.TOP
-        roll = kit.remember("credits_roll", lambda: pygame.Surface((WINDOW_WIDTH, tall), pygame.SRCALPHA))
+        roll = kit.remember("credits_roll", lambda: hires.Layer((WINDOW_WIDTH, tall), pygame.SRCALPHA))
         roll.fill((0, 0, 0, 0))
         top = tall - (self.time * self.SPEED) % (self.height + tall + 60)       # starts below, leaves at the top
         for down, kind, words in self.lines:

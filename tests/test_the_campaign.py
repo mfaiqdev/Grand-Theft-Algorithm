@@ -1654,8 +1654,10 @@ class ScreenTests(unittest.TestCase):
 
     def test_window_stays_sharp(self):
         from gui import window
+        from gui.product.career import SWITCHES
         from gui.settings import DEFAULTS
-        self.assertFalse(DEFAULTS["fill_screen"])               # whole-number scaling unless the player asks
+        self.assertTrue(DEFAULTS["sharp_picture"])              # the 1920 x 1080 picture, unless switched off
+        self.assertFalse(DEFAULTS["fill_screen"])               # the plain window: whole-number scaling
         saved = {name: os.environ.get(name) for name in ("SDL_RENDER_SCALE_QUALITY", "SDL_HINT_RENDER_SCALE_QUALITY")}
         try:
             window.choose_scaling(fill_screen=False)
@@ -1672,9 +1674,9 @@ class ScreenTests(unittest.TestCase):
                     os.environ[name] = value
         if not sys.platform.startswith("win"):
             self.assertFalse(window.stay_sharp_on_windows())    # nothing to do, and nothing breaks
+        self.assertEqual((round(1280 * window.SHARP_SCALE), round(720 * window.SHARP_SCALE)), (1920, 1080))
         self.app.show_settings(self.app.screen)
-        labels = [label for label, _key in __import__("gui.product.career", fromlist=["SWITCHES"]).SWITCHES]
-        self.assertTrue(any("Fill the screen" in label for label in labels))
+        self.assertIn("sharp_picture", [key for _label, key in SWITCHES])
         self.frames(3)
 
     def test_vent_key_and_guards_screen(self):
@@ -1895,3 +1897,149 @@ class ScreenTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharpPictureTests(unittest.TestCase):
+    """gui/hires.py: the same drawing code on a picture 1.5 times larger (1920 x 1080)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import pygame
+        from gui import hires
+        pygame.init()
+        pygame.display.set_mode((1280, 720))
+        cls.pygame, cls.hires = pygame, hires
+        hires.set_scale(1.5)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.hires.set_scale(1.0)                # everything after this is ordinary Pygame again
+
+    def test_a_layer_is_measured_in_game_pixels_and_painted_larger(self):
+        pygame, hires = self.pygame, self.hires
+        layer = hires.Layer((1280, 720))
+        self.assertEqual(layer.get_size(), (1280, 720))
+        self.assertEqual(pygame.Surface.get_size(layer), (1920, 1080))
+        self.assertEqual(layer.get_rect(center=(640, 360)).size, (1280, 720))
+        layer.fill((0, 0, 0))
+        layer.fill((10, 200, 30), (100, 100, 40, 40))
+        pygame.draw.rect(layer, (200, 10, 30), (140, 100, 40, 40))
+        real = pygame.Surface.get_at
+        self.assertEqual(tuple(real(layer, (150, 150)))[:3], (10, 200, 30))     # game (100, 100) is real (150, 150)
+        self.assertEqual(tuple(real(layer, (209, 209)))[:3], (10, 200, 30))     # 40 game pixels are 60 real ones
+        self.assertEqual(tuple(real(layer, (210, 150)))[:3], (200, 10, 30))     # the next tile starts right there
+        self.assertEqual(tuple(real(layer, (149, 149)))[:3], (0, 0, 0))
+        self.assertEqual(tuple(layer.get_at((120, 120)))[:3], (10, 200, 30))    # get_at takes game pixels too
+        part = layer.subsurface((100, 100, 80, 40))
+        self.assertEqual((part.get_size(), pygame.Surface.get_size(part)), ((80, 40), (120, 60)))
+        copy = layer.copy()
+        self.assertEqual((copy.get_size(), pygame.Surface.get_size(copy)), ((1280, 720), (1920, 1080)))
+        small = pygame.transform.smoothscale(layer, (640, 360))                # stays a Layer, stays sharp
+        self.assertIsInstance(small, hires.Layer)
+        self.assertEqual(pygame.Surface.get_size(small), (960, 540))
+
+    def test_text_and_pictures_carry_a_sharp_version(self):
+        pygame, hires = self.pygame, self.hires
+        box = kit.text(None, "SHARP", 40, kit.CREAM, (0, 0), "topleft", family="comic")
+        image = kit._texts[("SHARP", 40, kit.CREAM, "comic", None, None, True)]
+        self.assertIsInstance(image, hires.Picture)
+        self.assertEqual(image.get_size(), box.size)                    # the layout still sees game pixels
+        self.assertAlmostEqual(image.hi.get_height() / float(image.get_height()), 1.5, delta=0.06)
+        thief = kit.picture("crew/faiq_pose", 200)
+        self.assertEqual((thief.get_height(), thief.hi.get_height()), (200, 300))
+        flipped = pygame.transform.flip(thief, True, False)
+        self.assertEqual(flipped.hi.get_size(), thief.hi.get_size())    # a change is made to both versions
+        dark = kit.dimmed("crew/faiq_pose", 200)
+        spot = (thief.hi.get_width() // 2, thief.hi.get_height() // 2)
+        self.assertLess(sum(dark.hi.get_at(spot)[:3]), sum(thief.hi.get_at(spot)[:3]))
+        layer = hires.Layer((400, 300), pygame.SRCALPHA)
+        layer.blit(thief, (100, 50))
+        inked = pygame.mask.from_surface(layer).get_bounding_rects()[0]  # in real pixels
+        self.assertAlmostEqual(inked.height, 300, delta=4)              # the sharp version was painted, full size
+        self.assertAlmostEqual(inked.top, 75, delta=3)
+        plain = pygame.Surface((400, 300), pygame.SRCALPHA)
+        plain.blit(thief, (100, 50))                                    # elsewhere: the ordinary one
+        self.assertAlmostEqual(pygame.mask.from_surface(plain).get_bounding_rects()[0].height, 200, delta=3)
+
+    def test_a_plain_surface_is_enlarged_into_the_right_place(self):
+        pygame, hires = self.pygame, self.hires
+        layer = hires.Layer((200, 100))
+        layer.fill((0, 0, 0))
+        patch = pygame.Surface((20, 10))
+        patch.fill((250, 250, 0))
+        self.assertEqual(layer.blit(patch, (40, 20)), pygame.Rect(40, 20, 20, 10))
+        real = pygame.Surface.get_at
+        self.assertEqual(tuple(real(layer, (60, 30)))[:3], (250, 250, 0))
+        self.assertEqual(tuple(real(layer, (89, 44)))[:3], (250, 250, 0))
+        self.assertEqual(tuple(real(layer, (90, 45)))[:3], (0, 0, 0))
+
+    def test_the_mouse_is_translated_to_game_pixels(self):
+        from gui.app import App
+        from gui.product.board import centre
+        from gui.settings import Settings
+        pygame, hires = self.pygame, self.hires
+        with tempfile.TemporaryDirectory() as folder:
+            app = App(hires.Layer((1280, 720)), Settings(os.path.join(folder, "settings.json")))
+            app.start_product(Progress(os.path.join(folder, "save.json")))
+            app.play_job(1)
+            app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, unicode="", mod=0))
+            x, y = centre((5, 4))
+            app.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(int(x * 1.5), int(y * 1.5))))
+            self.assertEqual(app.screen.path[-1], (5, 4))               # the click landed on the tile it was aimed at
+            app.handle_event(pygame.event.Event(pygame.MOUSEMOTION, pos=(300, 150), rel=(0, 0), buttons=(0, 0, 0)))
+            self.assertEqual(hires.pointer(), (200, 100))
+
+    def test_every_screen_draws_on_the_large_picture(self):
+        from environment.mission import MissionSetup
+        from gui.app import App
+        from gui.screens.base import MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE
+        from gui.settings import Settings
+        pygame, hires = self.pygame, self.hires
+        with tempfile.TemporaryDirectory() as folder:
+            window = hires.Layer((1280, 720))
+            app = App(window, Settings(os.path.join(folder, "settings.json")))
+            progress = Progress(os.path.join(folder, "save.json"))
+            for level in LEVELS[:-1]:
+                progress.record_clear(level.number, 2, 90)             # every job open, every gadget owned
+            progress.kit = ["uv", "smoke", "decoy"]
+            app.start_product(progress)
+
+            def frames(count):
+                for _frame in range(count):
+                    app.update(1 / 30)
+                    app.draw()
+
+            def key(code):
+                app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=code, unicode="", mod=0))
+
+            for show in (app.show_home, app.show_crew, app.show_guards, app.show_jobs, app.show_kit, app.show_trophies,
+                         app.show_credits, app.show_career, app.show_comic, app.show_main_menu,
+                         lambda: app.show_settings(app.screen), lambda: app.show_how(app.screen),
+                         lambda: app.show_compare(3)):
+                show()
+                frames(5)
+            self.assertEqual(pygame.Surface.get_size(window), (1920, 1080))
+            self.assertEqual(window.get_size(), (1280, 720))
+            for number in (1, 4, 7, 8):                                 # plain, three guards, the dark one, the last one
+                app.play_job(number)
+                frames(2)                                               # the briefing card
+                key(pygame.K_RETURN)
+                app.screen.game.grace = 10 ** 6
+                for code in (pygame.K_g, pygame.K_h, pygame.K_t, pygame.K_1, pygame.K_2, pygame.K_q, pygame.K_d):
+                    key(code)
+                frames(50)                                              # far enough for a power cut to start
+                key(pygame.K_p)
+                frames(2)                                               # the pause menu over the board
+            app.play_job(5)
+            key(pygame.K_RETURN)
+            game = app.screen.game
+            door = tuple(LEVELS_BY_NUMBER[5].pin["door"])
+            game.thief.x, game.thief.y = door[0], door[1] + 1
+            key(pygame.K_e)
+            self.assertEqual(app.screen.phase, "pin")
+            frames(3)                                                   # the keypad
+            for mode in (MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE):   # the Lab
+                app.start_mode(mode, MissionSetup(seed=101))
+                frames(4)
+                key(pygame.K_g)
+                frames(4)

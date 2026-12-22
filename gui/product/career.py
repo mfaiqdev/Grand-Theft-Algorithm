@@ -11,7 +11,7 @@ import os
 
 import pygame
 
-from gui import fx
+from gui import fx, window as game_window
 from gui.audio import audio
 from gui.product import kit
 from gui.product.kit import Button, Screen
@@ -31,10 +31,7 @@ def apply_settings(settings, toggle_window=False):
     kit.reduced = bool(settings.get("reduced_effects"))
     fx.Shake.enabled = bool(settings.get("screen_shake")) and not kit.reduced
     if toggle_window and os.environ.get("SDL_VIDEODRIVER") != "dummy":
-        try:
-            pygame.display.toggle_fullscreen()
-        except pygame.error:
-            pass
+        game_window.toggle_fullscreen()
 
 
 class CareerScreen(Screen):
@@ -123,9 +120,9 @@ class CareerScreen(Screen):
 
 SLIDERS = [("Master volume", "master_volume"), ("Music", "music_volume"), ("Effects", "sfx_volume")]
 SWITCHES = [("Mute everything", "muted"), ("Screen shake", "screen_shake"), ("Fullscreen", "fullscreen"),
-            ("Fill the screen (bigger, a little softer)", "fill_screen"),
+            ("Sharp picture (drawn at 1920 x 1080)", "sharp_picture"),
             ("Reduced effects (no flashes, flicker or pulsing)", "reduced_effects")]
-NEXT_START = "fill_screen"      # this one is read when the window is opened (gui/window.py)
+NEXT_START = "sharp_picture"    # this one is read when the window is opened (gui/window.py)
 
 
 class SettingsScreen(Screen):

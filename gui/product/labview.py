@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pygame
 
+from gui import hires
 from gui.product import kit
 from gui.product.board import Board, BOARD_X, BOARD_Y, BOARD_W, BOARD_H, TILE
 from gui.renderer import Renderer
@@ -80,7 +81,7 @@ class _LabGame:
 
 
 def _canvas():
-    return kit.remember("lab_canvas", lambda: pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT)))
+    return kit.remember("lab_canvas", lambda: hires.Layer((WINDOW_WIDTH, WINDOW_HEIGHT)))
 
 
 class ComicRenderer(Renderer):

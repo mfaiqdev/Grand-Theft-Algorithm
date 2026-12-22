@@ -16,6 +16,8 @@ import random
 
 import pygame
 
+from gui import hires
+
 _cache = {}
 CACHE_LIMIT = 600
 
@@ -33,6 +35,7 @@ def _remember(key, build):
 remember = _remember
 
 
+@hires.forgets
 def clear_cache():
     _cache.clear()
 
@@ -49,21 +52,28 @@ def smooth_box(size, fill, edge=None, radius=12, width=0):
     """
     size = (max(1, int(size[0])), max(1, int(size[1])))
 
-    def build():
-        times = 4 if size[0] * size[1] <= 160000 else 2         # a card that fills the screen needs less
-        big = pygame.Surface((size[0] * times, size[1] * times), pygame.SRCALPHA)
+    def build(k=1.0):               # k: how many times larger than game size (see gui/hires.py)
+        final = (max(1, round(size[0] * k)), max(1, round(size[1] * k)))
+        times = 4 if final[0] * final[1] <= 160000 else 2       # a card that fills the screen needs less
+        unit = times * k                                        # big pixels for one game pixel
+        big = pygame.Surface((final[0] * times, final[1] * times), pygame.SRCALPHA)
         outside = edge if (edge is not None and width) else fill
         big.fill((outside[0], outside[1], outside[2], 0))       # clear, but already the colour of the rim
         whole = big.get_rect()
-        curve = min(radius * times, min(whole.size) // 2)
+        curve = min(round(radius * unit), min(whole.size) // 2)
         if edge is not None and width:
             pygame.draw.rect(big, edge, whole, border_radius=curve)
-            inner = whole.inflate(-2 * width * times, -2 * width * times)
-            pygame.draw.rect(big, fill, inner, border_radius=max(0, curve - width * times))
+            rim = max(1, int(width * k + 0.5)) * times          # a whole number of final pixels
+            pygame.draw.rect(big, fill, whole.inflate(-2 * rim, -2 * rim), border_radius=max(0, curve - rim))
         else:
             pygame.draw.rect(big, fill, whole, border_radius=curve)
-        return pygame.transform.smoothscale(big, size)
-    return _remember(("smooth_box", size, tuple(fill), tuple(edge) if edge is not None else None, radius, width), build)
+        return pygame.transform.smoothscale(big, final)
+
+    def make():
+        outlined = edge is not None and width
+        return hires.mark_solid(hires.picture(build), radius, width if outlined else 0, fill, edge if outlined else fill)
+    key = ("smooth_box", size, tuple(fill), tuple(edge) if edge is not None else None, radius, width)
+    return _remember(key, make)
 
 
 # ---------------------------------------------------------------------------

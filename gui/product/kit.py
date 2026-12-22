@@ -11,7 +11,7 @@ import os
 
 import pygame
 
-from gui import fx
+from gui import fx, hires
 from gui.audio import audio
 from gui.theme import ASSET_DIR, WINDOW_WIDTH, WINDOW_HEIGHT, get_font
 
@@ -47,6 +47,7 @@ def remember(key, build):
     return _cache[key]
 
 
+@hires.forgets
 def clear_cache():
     _cache.clear()
     _texts.clear()
@@ -65,11 +66,13 @@ def picture(name, height=None, flip=False, width=None):
         except (pygame.error, FileNotFoundError, OSError):
             image = pygame.Surface((48, 48), pygame.SRCALPHA)
             pygame.draw.circle(image, PINK, (24, 24), 20)
-        if height or width:
-            scale = (height / image.get_height()) if height else (width / image.get_width())
-            size = (max(1, round(image.get_width() * scale)), max(1, round(image.get_height() * scale)))
-            image = pygame.transform.smoothscale(image, size)
-        return pygame.transform.flip(image, True, False) if flip else image
+        scale = (height / image.get_height()) if height else ((width / image.get_width()) if width else 1.0)
+
+        def sized(k):               # the file reduced to 'height', drawn k times larger (see gui/hires.py)
+            size = (max(1, round(image.get_width() * scale * k)), max(1, round(image.get_height() * scale * k)))
+            scaled = image if size == image.get_size() else pygame.transform.smoothscale(image, size)
+            return pygame.transform.flip(scaled, True, False) if flip else scaled
+        return hires.picture(sized)
     return remember(("pic", name, height, width, flip), build)
 
 
@@ -90,11 +93,11 @@ def font(size, family="ui", bold=True):
 def text(surface, words, size, colour, position, anchor="center", family="ui",
          outline=None, shadow=None, bold=True):
     """Draw one line.  'outline' and 'shadow' are colours (or None)."""
-    def build():
-        face = font(size, family, bold)
+    def build(k=1.0):               # k: how many times larger than game size (see gui/hires.py)
+        face = font(round(size * k), family, bold)
         body = face.render(str(words), True, colour)
-        pad = 3 if outline else 0
-        drop = max(2, size // 12) if shadow else 0
+        pad = round(3 * k) if outline else 0
+        drop = round(max(2, size // 12) * k) if shadow else 0
         image = pygame.Surface((body.get_width() + pad * 2 + drop, body.get_height() + pad * 2 + drop),
                                pygame.SRCALPHA)
         # Where each copy of the words is stamped: all the way round a circle for an
@@ -116,11 +119,11 @@ def text(surface, words, size, colour, position, anchor="center", family="ui",
     if key not in _texts:
         if len(_texts) >= TEXT_LIMIT:
             _texts.clear()
-        _texts[key] = build()
+        _texts[key] = hires.picture(build)
     image = _texts[key]
     rect = image.get_rect(**{anchor: position})
     if surface is not None:
-        surface.blit(image, rect)
+        surface.blit(hires.anchor(image, anchor), rect)
     return rect
 
 
@@ -159,7 +162,7 @@ def sunburst(colour=TEAL, dark=None):
     """The striped comic backdrop, the size of the window."""
     def build():
         dark_colour = dark or tuple(max(0, c - 22) for c in colour)
-        image = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
+        image = hires.Layer((WINDOW_WIDTH, WINDOW_HEIGHT))
         image.fill(colour)
         centre = (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2 - 40)
         rays = 28
@@ -174,7 +177,7 @@ def sunburst(colour=TEAL, dark=None):
             pygame.draw.polygon(image, dark_colour, [
                 centre, (centre[0] + math.cos(a1) * reach, centre[1] + math.sin(a1) * reach),
                 (centre[0] + math.cos(a2) * reach, centre[1] + math.sin(a2) * reach)])
-        dots = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+        dots = hires.Layer((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
         for y in range(0, WINDOW_HEIGHT, 14):
             for x in range((y // 14 % 2) * 7, WINDOW_WIDTH, 14):
                 pygame.draw.circle(dots, (0, 0, 0, 16), (x, y), 2)
@@ -198,7 +201,7 @@ def panel(surface, rect, fill=CREAM, edge=INK, radius=18, drop=6, width=4):
 
 
 def shade(surface, alpha=150, colour=(20, 12, 28)):
-    veil = remember(("veil", colour), lambda: pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT)))
+    veil = remember(("veil", colour), lambda: hires.Layer((WINDOW_WIDTH, WINDOW_HEIGHT)))
     veil.fill(colour)
     veil.set_alpha(alpha)
     surface.blit(veil, (0, 0))

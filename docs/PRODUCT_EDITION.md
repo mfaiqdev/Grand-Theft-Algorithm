@@ -376,25 +376,62 @@ The beam drawn on the floor is always the range that counts. With these
 guards in place the AI coach still clears all eight jobs with all three
 thieves.
 
-**A sharp picture** (`gui/window.py`, `assets/art/`). Three things made the
-game look soft, the home screen most of all:
+**A sharp picture** (`gui/hires.py`, `gui/window.py`, `assets/art/`). Every
+position in the game is written for a 1280 x 720 picture. On a 1920 x 1080
+laptop that picture has to be enlarged about one and a half times, and an
+enlarged picture is soft: text and button edges most of all. Four things
+were done.
 
 | Cause | What was done |
 |---|---|
-| The character pictures were stored 150 pixels high and drawn up to 330 high | Rebuilt from the full-size drawings: walk frames 356 to 474 pixels high, poses about 460, the padlock 178 (it was 22). Nothing is drawn larger than its file any more; a test checks the largest use of each |
+| A 1280 x 720 picture enlarged to the screen | The game is drawn on a 1920 x 1080 picture instead (below). The graphics card fits that picture to the window; in fullscreen on a 1920 x 1080 screen it is shown pixel for pixel |
+| The character pictures were stored 150 pixels high and drawn up to 330 high | Rebuilt from the full-size drawings: walk frames 356 to 474 pixels high, poses about 460, the padlock 178 (it was 22). A test checks the largest use of each |
 | Windows stretches a program that does not declare itself DPI-aware (125 % and 150 % display scaling) | `stay_sharp_on_windows()` declares it before the window opens |
-| Stretching 1280 x 720 to a screen it does not divide into | By default the picture is only enlarged by whole numbers, so it is never smeared: on a 1920 x 1080 screen fullscreen shows the game at its own size with a dark frame. Settings has "Fill the screen", which stretches it to the whole window with a smooth filter, a little softer |
+| Rounded corners and text outlines made of whole-pixel steps | See "Smooth edges" below |
 
-The picture itself is still 1280 x 720: every position in the game is written
-for that size. Both window modes were started on a virtual 1920 x 1080 screen
-and photographed; Windows display scaling itself could not be tried here.
+*Drawing 1.5 times larger without rewriting the screens* (`gui/hires.py`).
+A `Layer` is a surface that is measured in game pixels while its real
+picture is 1.5 times larger: `blit`, `fill` and the `pygame.draw` functions
+are given game pixels and paint at the real size. The window, the board's
+floor, its wall pieces and its other layers are Layers. A `Picture` is an
+ordinary game-size surface that also carries a full-size version of itself;
+text (`kit.text`, `theme.render_text`), sprites (`kit.picture`) and rounded
+boxes (`fx.smooth_box`) are Pictures, each built by a small function that can
+draw itself at any size. Painted on a Layer the full-size version is used.
+Anything else, a plain surface from code that knows nothing of this, is
+enlarged on the spot: as soft as before, but in the right place, so no screen
+had to be rewritten and none can break by being forgotten. While the scale is
+not 1, `pygame.draw` and five `pygame.transform` functions are wrapped so
+that they understand Layers and Pictures; at scale 1 (the tests, small
+screens, "Sharp picture" off in Settings) nothing is wrapped and the game is
+ordinary Pygame. The mouse arrives in picture pixels and `App.handle_event`
+turns it into game pixels, so no screen notices.
+
+*The window* (`SharpWindow` in `gui/window.py`) hands the finished picture to
+the graphics card as a texture through `pygame._sdl2`, with vsync, and the
+card fits it to whatever size the window has. It is used on screens 900
+pixels high or more. On smaller screens, with "Sharp picture" switched off,
+or if that window cannot be opened, the game opens the plain 1280 x 720
+window as before (whole-number enlargement only, so never smeared).
+
+*What was checked, and what was not.* Every screen test was also run on the
+large picture (all pass apart from two that click in game pixels), a test
+walks every screen, four jobs, the keypad and the Lab on it, and the game was
+started on virtual 1920 x 1080 and 1366 x 768 screens and photographed in
+both modes. Not tried: a real Windows laptop, its display scaling, a real
+graphics card. Frame times without a graphics card, on two slow cores, for
+drawing alone: menus 5 to 12 ms, a job 4 to 11 ms, the dark job 14 ms, and a
+job with GlassBrain, the risk map and the tech notes all on 6 to 25 ms (60
+pictures a second need 16.7 ms; at 1280 x 720 the same scenes take 3 to 11 ms). Three
+things keep that down: only the lit tiles of the beam layer and only the runs
+of wall blocks are copied to the screen, wall pieces are key-coloured so they
+copy fast, and a large card is painted as two curved bands and a flat middle.
+If a laptop cannot keep up, "Sharp picture" in Settings switches it off.
+
 The running shoe that was cut off flat at the edge of Faiq's and Sarah's third
 walk picture is whole again (the full running drawing is used for that frame),
 and the three walk pictures of a figure now share one height, so a figure does
 not change size from one step to the next.
-Frame times, drawn without a graphics card on two cores: menus 2 to 5 ms, a
-job 4 to 9 ms, a job with GlassBrain, the risk map and the tech notes all on
-5 to 10 ms (60 pictures a second need 16.7 ms).
 
 **Vault tiles** (`Board._draw_floor_tile`, `_draw_block` in
 `gui/product/board.py`). The floor, the walls and the outer frame are drawn
@@ -436,7 +473,7 @@ shadow is one solid block instead of a second copy with notches.
 | Random guard routes on replay | Breaks the fixed, tested solvability of the hand-built jobs |
 | Outfits and cosmetic unlocks | Needs new art |
 | Key remapping, resolution list | The window already scales; remapping touches every screen's input code |
-| Drawing every screen at the monitor's own resolution | Every position in the game is written for a 1280 x 720 picture; see "A sharp picture" above for what is done instead |
+| Drawing at resolutions above 1920 x 1080 | Four times the pixels of 1280 x 720 is too slow without a graphics card doing the drawing; the 1920 x 1080 picture is enlarged by the card on larger screens |
 | Player route against the AI route on one map | Needs a recorded-route format; the debrief already compares steps with A*, BFS and Greedy |
 | Rebuilding the Lab's side panels in the comic layout | They are recoloured and readable; a rebuild risks the demonstrations for little gain |
 | Retraining either agent | Not needed: the coach clears all eight jobs with the saved Q-table |

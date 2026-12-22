@@ -34,6 +34,7 @@ from algorithms.trap_detector import GameTrapDetector
 from environment import game as rules
 from environment.game import ALERT_NAMES, SECURITY_ACTION_NAMES
 from environment.mission import objective_target
+from gui import hires
 from gui.audio import audio
 from gui.product import kit
 from gui.product.board import Board, BOARD_X, BOARD_Y, BOARD_W, BOARD_H, TILE, tile_at
@@ -800,7 +801,7 @@ class PlayScreen:
             lines.append((f"reward of last step: {notes['reward']:+.1f}   A* plans: {notes['plans']}", kit.CREAM))
         height = 14 + len(lines) * 19
         rect = pygame.Rect(BOARD_X + 8, BOARD_Y + BOARD_H - height - 8, 470, height)
-        box = pygame.Surface(rect.size, pygame.SRCALPHA)
+        box = hires.Layer(rect.size, pygame.SRCALPHA)
         pygame.draw.rect(box, (24, 14, 32, 215), box.get_rect(), border_radius=10)
         surface.blit(box, rect)
         pygame.draw.rect(surface, kit.INK, rect, 2, border_radius=10)
@@ -895,7 +896,7 @@ class PlayScreen:
             kit.panel(surface, box, kit.PLUM_DARK, radius=10, drop=3, width=3)
             digit = self.pin_text[index] if index < len(self.pin_text) else ("_" if int(self.time * 2) % 2 else "")
             kit.text(surface, digit, 36, kit.MINT, box.center, family="comic")
-        pointer = pygame.mouse.get_pos()
+        pointer = hires.pointer()
         for label, rect in self._keypad_buttons():
             rect = rect.move(shake, 0)
             fill = kit.GREEN if label == "OK" else (kit.RED if label == "DEL" else kit.CREAM)

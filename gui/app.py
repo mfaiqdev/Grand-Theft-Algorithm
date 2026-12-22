@@ -7,7 +7,7 @@ that should be playing, and the short "scanner" wipe between two screens.
 
 import pygame
 
-from gui import fx
+from gui import fx, hires, window as game_window
 from gui.audio import audio
 from gui.settings import Settings
 from gui.screens.base import MODE_HUMAN_VS_AI, MODE_AI_VS_AI, MODE_RACE
@@ -35,8 +35,9 @@ MODE_SCREENS = {
 class App:
     """Owns the window, the current screen and the game loop."""
 
-    def __init__(self, window, settings=None):
-        self.window = window
+    def __init__(self, window, settings=None, present=None):
+        self.window = window                # what every screen draws on: 1280 x 720 game pixels
+        self.present = present or pygame.display.flip     # puts the finished picture on the screen
         self.running = True
         self.product = False            # True once start_product() switched the campaign on
         self.progress = None            # the campaign save file (heist/progress.py)
@@ -187,10 +188,15 @@ class App:
 
     # -- the loop --------------------------------------------------------------
     def handle_event(self, event):
+        if hires.SCALE != 1.0 and hasattr(event, "pos"):
+            # The mouse is reported in real pixels; every screen thinks in game pixels.
+            event = pygame.event.Event(event.type, dict(event.dict, pos=hires.game_point(event.pos)))
+        if event.type == pygame.MOUSEMOTION:
+            hires.note_pointer(event.pos)
         if event.type == pygame.QUIT:
             self.running = False
         elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
-            pygame.display.toggle_fullscreen()
+            game_window.toggle_fullscreen()
         elif (event.type == pygame.KEYDOWN and event.key == pygame.K_m
               and getattr(self.screen, "mute_key", True)):
             self.toggle_mute()
@@ -231,4 +237,4 @@ class App:
                 self.handle_event(event)
             self.update(dt)
             self.draw()
-            pygame.display.flip()
+            self.present()

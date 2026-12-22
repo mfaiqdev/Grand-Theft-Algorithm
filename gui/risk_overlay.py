@@ -19,6 +19,8 @@ import time
 
 import pygame
 
+from gui import hires
+
 from ai.controllers import load_risk_model, risk_model_available
 
 MIN_SECONDS_BETWEEN_REFRESHES = 0.25
@@ -82,7 +84,7 @@ class RiskOverlay:
             return
         self.tick, self.stamp = game.tick, now
         self.risks = model.risk_map(game)
-        layer = pygame.Surface(map_size, pygame.SRCALPHA)
+        layer = hires.Layer(map_size, pygame.SRCALPHA)
         for (x, y), risk in self.risks.items():
             pygame.draw.rect(layer, risk_color(risk), tile_rect(x, y).inflate(-2, -2))
         self.layer = layer

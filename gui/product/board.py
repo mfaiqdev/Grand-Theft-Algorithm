@@ -33,6 +33,7 @@ import random
 
 import pygame
 
+from gui import hires
 from environment import security as guard_rules
 from environment.security import MODE_CHASE, MODE_RETURN
 from environment.vault import WALL, DOOR, LOCKED_DOOR, OPEN_DOOR, ITEM_KEY, ITEM_GOLD, ITEM_GEM, ITEM_ENERGY
@@ -59,6 +60,7 @@ PAINTS = {      # rim, front, top, lit edge of the top, shine
     "frame": ((23, 49, 74), (53, 64, 117), (70, 87, 148), (103, 124, 189), (164, 190, 235)),
 }
 PLATE = (255, 203, 101)             # the brass plates on the outer frame
+CLEAR = (255, 0, 255)               # stands for "nothing here" in a piece of wall (see Board._wall_pieces)
 SHADE_BELOW, SHADE_BESIDE = 18, 12  # how far a wall's shadow reaches over the floor (pixels)
 ITEM_ART = {ITEM_KEY: "props/key", ITEM_GOLD: "props/gold", ITEM_GEM: "props/gem", ITEM_ENERGY: "props/energy"}
 SHOT_ART = {"laibah": ("props/heel", "THAK!"), "sarah": ("props/pin", "BONK!"), "faiq": ("props/gum", "POP!")}
@@ -107,9 +109,15 @@ def dye_uniform(image, hue):
     try:
         import numpy
         dyed = image.copy()
-        pixels = pygame.surfarray.pixels3d(dyed)
+        for part in hires.versions(dyed):               # the picture, and its sharp version if it has one
+            _dye(numpy, pygame.surfarray.pixels3d(part), hue)
     except (ImportError, pygame.error):
         return image
+    return dyed
+
+
+def _dye(numpy, pixels, hue):
+    """Change the uniform's hue in one array of pixels (see dye_uniform)."""
     colour = pixels.astype(numpy.float32) / 255.0
     red, green, blue = colour[..., 0], colour[..., 1], colour[..., 2]
     high, low = colour.max(axis=2), colour.min(axis=2)
@@ -127,8 +135,6 @@ def dye_uniform(image, hue):
     for channel in range(3):
         pixels[..., channel] = numpy.where(uniform, numpy.clip(new[channel] * 255.0, 0, 255),
                                            pixels[..., channel]).astype(pixels.dtype)
-    del pixels
-    return dyed
 
 
 def reshape(image, shape):
@@ -137,6 +143,10 @@ def reshape(image, shape):
     (how far down, how wide) points; every row of the picture is widened or
     narrowed about the middle by the width found between the two nearest points.
     """
+    return hires.both(image, lambda plain: _reshape(plain, shape))
+
+
+def _reshape(image, shape):
     width, height = image.get_size()
     widest = max(factor for _where, factor in shape)
     canvas = pygame.Surface((int(width * widest) + 2, height), pygame.SRCALPHA)
@@ -177,11 +187,11 @@ def pose_picture(name, kind, flip=False, height=GUARD_HEIGHT):
     if name != ASLEEP:
         return guard_picture(name, kind, flip, height)
 
-    def build():
-        image = guard_picture(name, kind, flip, height)
+    def body_only(image):
         body = pygame.mask.from_surface(image).connected_component()       # the man, not the drops
         return body.to_surface(setsurface=image, unsetcolor=(0, 0, 0, 0))
-    return kit.remember(("guard_asleep_pose", kind.key, flip, height), build)
+    return kit.remember(("guard_asleep_pose", kind.key, flip, height),
+                        lambda: hires.both(guard_picture(name, kind, flip, height), body_only))
 
 
 def turned(name, kind, flip, height, angle):
@@ -406,13 +416,13 @@ class Board:
         self._time = None
         self._held = 0.0
         self.floor = self._build_floor(vault)
-        self.rows = [self._build_row(vault, y) for y in range(ROWS)]
+        self.rows = [self._wall_pieces(vault, y) for y in range(ROWS)]
         self.light = None
         self.route_colour = kit.MINT    # the Lab's race gives every searcher its own colour
 
     # -- static layers --------------------------------------------------------------
     def _build_floor(self, vault):
-        image = pygame.Surface((BOARD_W, BOARD_H))
+        image = hires.Layer((BOARD_W, BOARD_H))
         for y in range(ROWS):
             for x in range(COLUMNS):
                 self._draw_floor_tile(image, x, y, vault.is_restricted(x, y))
@@ -481,10 +491,10 @@ class Board:
     @staticmethod
     def _draw_wall_shadows(image, vault):
         """A soft shadow on the floor below and to the right of every wall: the room gets depth."""
-        below = pygame.Surface((TILE, SHADE_BELOW), pygame.SRCALPHA)
+        below = hires.Layer((TILE, SHADE_BELOW), pygame.SRCALPHA)
         for row in range(SHADE_BELOW):
             pygame.draw.line(below, (0, 0, 0, int(90 * (1 - row / float(SHADE_BELOW)) ** 2)), (0, row), (TILE, row))
-        beside = pygame.Surface((SHADE_BESIDE, TILE), pygame.SRCALPHA)
+        beside = hires.Layer((SHADE_BESIDE, TILE), pygame.SRCALPHA)
         for column in range(SHADE_BESIDE):
             pygame.draw.line(beside, (0, 0, 0, int(100 * (1 - column / float(SHADE_BESIDE)) ** 2)),
                              (column, 0), (column, TILE))
@@ -511,8 +521,41 @@ class Board:
         pygame.draw.rect(image, kit.INK, rail, 2, border_radius=5)
         pygame.draw.circle(image, kit.YELLOW, rail.center, 3)
 
+    def _wall_pieces(self, vault, y):
+        """
+        [(first column, picture)] for every unbroken run of walls in row y.
+
+        The row is painted on a see-through strip and then cut into its runs of
+        blocks; the gaps between them are never copied to the screen.  A piece
+        has no half-see-through pixels (a block is solid, its cut corners are
+        clear), so the clear parts are marked with one key colour instead.
+        Pygame copies such a picture several times faster than one whose
+        every pixel has to be mixed with what is behind it, and the walls are
+        copied on every frame.
+        """
+        strip = self._build_row(vault, y)
+        pieces, x = [], 0
+        while x < COLUMNS:
+            if vault.grid[y][x] != WALL:
+                x += 1
+                continue
+            first = x
+            while x < COLUMNS and vault.grid[y][x] == WALL:
+                x += 1
+            piece = hires.Layer(((x - first) * TILE, TILE + LIFT))
+            piece.fill(CLEAR)
+            piece.blit(strip, (0, 0), (first * TILE, 0, (x - first) * TILE, TILE + LIFT))
+            piece.set_colorkey(CLEAR, pygame.RLEACCEL)
+            pieces.append((first, piece))
+        return pieces
+
+    def _blit_row(self, surface, y, left, top):
+        """Copy the wall blocks of row y to the surface whose board starts at (left, top)."""
+        for first, piece in self.rows[y]:
+            surface.blit(piece, (left + first * TILE, top + y * TILE - LIFT))
+
     def _build_row(self, vault, y):
-        strip = pygame.Surface((BOARD_W, TILE + LIFT), pygame.SRCALPHA)
+        strip = hires.Layer((BOARD_W, TILE + LIFT), pygame.SRCALPHA)
         for x in range(COLUMNS):
             if vault.grid[y][x] == WALL:
                 self._draw_block(strip, x, y, self.level.wall_paint(x, y))
@@ -551,8 +594,8 @@ class Board:
     def still(self):
         """The empty vault (floor and walls, nobody in it) as one picture: for thumbnails and previews."""
         image = self.floor.copy()
-        for y, strip in enumerate(self.rows):
-            image.blit(strip, (0, y * TILE - LIFT))
+        for y in range(ROWS):
+            self._blit_row(image, y, 0, 0)
         return image
 
     # -- movement between ticks -------------------------------------------------------
@@ -734,7 +777,7 @@ class Board:
         self._draw_items(surface, game, time)
         people = self._people(game, alpha, time)
         for y in range(ROWS):
-            surface.blit(self.rows[y], (BOARD_X, BOARD_Y + y * TILE - LIFT))
+            self._blit_row(surface, y, BOARD_X, BOARD_Y)
             for row, draw in people:
                 if row == y:
                     draw(surface)
@@ -790,30 +833,42 @@ class Board:
                      outline=kit.INK)
 
     def _draw_beams(self, surface, game, time):
-        """What every camera and guard sees: a bright fill with a brighter rim."""
-        veil = kit.remember("beam_layer", lambda: pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA))
-        veil.fill((0, 0, 0, 0))
+        """
+        What every camera and guard sees: a bright fill with a brighter rim.
+
+        The tiles are painted on a see-through layer first, so two beams that
+        overlap are not twice as bright.  Every lit tile is painted completely
+        and then only those tiles are copied to the screen: copying the whole
+        see-through layer every frame was one of the slowest things on the board.
+        """
+        veil = kit.remember("beam_layer", lambda: hires.Layer((BOARD_W, BOARD_H), pygame.SRCALPHA))
         pulse = 0 if kit.reduced else int(14 * math.sin(time * 5))
         groups = [(BEAM_CAMERA, camera.visible_tiles) for camera in game.security.cameras]
         groups += [(BEAM_CHASE if guard.mode == MODE_CHASE else BEAM_GUARD, guard.visible_tiles)
                    for guard in game.security.guards]
+        lit = set()
         for colour, tiles in groups:
             fill = colour + (150 + pulse,)
             for (x, y) in tiles:
-                pygame.draw.rect(veil, fill, (x * TILE, y * TILE, TILE, TILE))
+                veil.fill(fill, (x * TILE, y * TILE, TILE, TILE))
+            lit |= tiles
+        edge = 3                                            # the rim is this many pixels wide
         for colour, tiles in groups:
             rim = tuple(min(255, part + 45) for part in colour) + (255,)
             for (x, y) in tiles:
-                left, top, right, bottom = x * TILE, y * TILE, x * TILE + TILE - 1, y * TILE + TILE - 1
+                left, top = x * TILE, y * TILE
                 if (x, y - 1) not in tiles:
-                    pygame.draw.line(veil, rim, (left, top + 1), (right, top + 1), 3)
+                    veil.fill(rim, (left, top, TILE, edge))
                 if (x, y + 1) not in tiles:
-                    pygame.draw.line(veil, rim, (left, bottom - 1), (right, bottom - 1), 3)
+                    veil.fill(rim, (left, top + TILE - edge, TILE, edge))
                 if (x - 1, y) not in tiles:
-                    pygame.draw.line(veil, rim, (left + 1, top), (left + 1, bottom), 3)
+                    veil.fill(rim, (left, top, edge, TILE))
                 if (x + 1, y) not in tiles:
-                    pygame.draw.line(veil, rim, (right - 1, top), (right - 1, bottom), 3)
-        surface.blit(veil, (BOARD_X, BOARD_Y))
+                    veil.fill(rim, (left + TILE - edge, top, edge, TILE))
+        for (x, y) in lit:
+            if 0 <= x < COLUMNS and 0 <= y < ROWS:
+                tile = (x * TILE, y * TILE, TILE, TILE)
+                surface.blit(veil, (BOARD_X + tile[0], BOARD_Y + tile[1]), tile)
 
     def _draw_route(self, surface, route, time):
         points = [centre(tile) for tile in route]
@@ -969,7 +1024,7 @@ class Board:
 
     @staticmethod
     def _puff():
-        image = pygame.Surface((76, 76), pygame.SRCALPHA)
+        image = hires.Layer((76, 76), pygame.SRCALPHA)
         pygame.draw.circle(image, (60, 40, 70), (38, 38), 37)
         pygame.draw.circle(image, (236, 226, 232), (38, 38), 34)
         pygame.draw.circle(image, (255, 250, 252), (30, 30), 18)
@@ -979,7 +1034,7 @@ class Board:
     def _lamp(radius):
         """A round patch of light that is cut out of the darkness."""
         def build():
-            lamp = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+            lamp = hires.Layer((radius * 2, radius * 2), pygame.SRCALPHA)
             for ring in range(radius, 0, -3):
                 level = int(250 * (1 - ring / float(radius)) ** 0.7)
                 pygame.draw.circle(lamp, (0, 0, 0, level), (radius, radius), ring)
@@ -996,7 +1051,7 @@ class Board:
                          whatever their beams fall on
         'amount' fades the darkness in and out (0 = lights on, 1 = pitch dark).
         """
-        dark = kit.remember("dark_layer", lambda: pygame.Surface((BOARD_W, BOARD_H), pygame.SRCALPHA))
+        dark = kit.remember("dark_layer", lambda: hires.Layer((BOARD_W, BOARD_H), pygame.SRCALPHA))
         dark.fill((8, 6, 22, int(253 * amount)))
 
         def light(feet, radius, lift=20):
@@ -1040,7 +1095,7 @@ class Board:
                 image = kit.picture(effect["art"], 26)
                 surface.blit(image, image.get_rect(center=(x, y - 14 - math.sin(t * math.pi) * 18)))
             elif kind == "flash":
-                veil = kit.remember("flash_layer", lambda: pygame.Surface((BOARD_W, BOARD_H)))
+                veil = kit.remember("flash_layer", lambda: hires.Layer((BOARD_W, BOARD_H)))
                 veil.fill(effect["colour"])
                 veil.set_alpha(int(170 * (1 - t)))
                 surface.blit(veil, (BOARD_X, BOARD_Y))

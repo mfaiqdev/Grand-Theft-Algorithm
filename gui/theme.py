@@ -17,6 +17,8 @@ import os
 
 import pygame
 
+from gui import hires
+
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 720
 
@@ -71,6 +73,7 @@ FONT_FILES = {
 FALLBACK_FONTS = "segoeui,calibri,helveticaneue,arial,dejavusans"
 
 _font_cache = {}
+_font_keys = {}             # id(font) -> (size, bold, family): lets render_text ask for the same font, larger
 _text_cache = {}
 TEXT_CACHE_LIMIT = 2500
 
@@ -80,6 +83,7 @@ def get_font(size, bold=False, family="ui"):
     key = (size, bold, family)
     if key not in _font_cache:
         _font_cache[key] = _load_font(size, bold, family)
+        _font_keys[id(_font_cache[key])] = key
     return _font_cache[key]
 
 
@@ -95,6 +99,12 @@ def _load_font(size, bold, family):
 def clear_font_cache():
     """Forget all fonts (needed if Pygame is shut down and started again)."""
     _font_cache.clear()
+    _font_keys.clear()
+    _text_cache.clear()
+
+
+@hires.forgets
+def clear_text_cache():
     _text_cache.clear()
 
 
@@ -111,7 +121,12 @@ def render_text(text, font, color):
     if image is None:
         if len(_text_cache) > TEXT_CACHE_LIMIT:
             _text_cache.clear()
-        image = font.render(text, True, color)
+        def build(k=1.0):           # k: how many times larger than game size (see gui/hires.py)
+            known = _font_keys.get(id(font))
+            if k == 1.0 or known is None:
+                return font.render(text, True, color)
+            return get_font(round(known[0] * k), known[1], known[2]).render(text, True, color)
+        image = hires.picture(build)
         _text_cache[key] = image
     return image
 
@@ -137,11 +152,11 @@ def draw_text(surface, text, font, color, position, anchor="topleft", max_width=
     rect = image.get_rect()
     setattr(rect, anchor, (int(position[0]), int(position[1])))
     if shadow is not None:
-        surface.blit(render_text(text, font, shadow), (rect.x, rect.y + 2))
+        surface.blit(hires.anchor(render_text(text, font, shadow), anchor), (rect.x, rect.y + 2))
     if alpha is not None and alpha < 255:
         image = image.copy()
         image.set_alpha(max(0, int(alpha)))
-    surface.blit(image, rect)
+    surface.blit(hires.anchor(image, anchor), rect)
     return rect
 
 

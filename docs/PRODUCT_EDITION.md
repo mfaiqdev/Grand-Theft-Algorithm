@@ -463,6 +463,34 @@ larger and reduced, built once for each size and colour. A text outline is
 stamped round a circle (sixteen places, not eight on a square), and a title's
 shadow is one solid block instead of a second copy with notches.
 
+**Words stay in their place** (`kit.fitted`, `kit.fit_picture`,
+`PlayScreen._draw_debrief`). On the card at the end of a job the "UNLOCKED"
+line ran past the card's edge and the thief's hand covered a medal's name.
+The card now has two parts that never meet: figures on the left
+(`RESULT_STAGE`), words on the right (`RESULT_WORDS`). Every line there is
+drawn with `kit.fitted`, which makes the type a little smaller when the words
+are wider than their room, and each prize (a new gadget, a trophy) has a row
+of its own: picture, heading, one line under it. The same was done wherever
+the words change and the room does not: the timers on top of the vault are
+laid out by their real width and move down a row while the "AI is playing"
+banner is shown, the tech notes box grows with its longest line, the speech
+bubble stops before the hints beside it, shouted words stay on the board and
+take a line each when two appear at once, the side labels are fitted to
+their strip, the keycard is fitted to its slot, and the medals count on a job
+card sits inside its frame. A script (not in the repository) drew every
+screen in every state it could reach and listed words outside their card,
+off the window, or on a picture; the result cards and menus come out clean.
+What it still lists is by design: words that float over the vault (a
+guard's letter, a shout) can pass over a timer or a figure for a moment.
+
+**A 1 that is not a 7** (`assets/fonts/Bangers-ClearDigits.ttf`). In Bangers
+the two digits are the same slanted stroke, which is no good for a door
+code. The heading font is now a copy of Bangers with two glyphs redrawn: the
+1 stands on a foot and the 7 has a bar through it. It is one font file, so
+the change shows everywhere a heading has a number (keypad, key tag, UV
+answer, step counts, job numbers). The untouched font is kept beside it;
+the licence (SIL OFL) allows modified copies.
+
 **Considered and deferred.**
 
 | Idea | Why not now |

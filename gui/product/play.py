@@ -50,6 +50,12 @@ from gui.risk_overlay import RiskOverlay
 from heist.levels import LEVELS, LEVELS_BY_NUMBER
 from heist.progress import earned_achievements, ACHIEVEMENT_NAMES
 
+# The card at the end of a job: figures on the left, words on the right (see _draw_debrief).
+RESULT_CARD = pygame.Rect(130, 50, 1020, 620)
+RESULT_STAGE = pygame.Rect(RESULT_CARD.x + 16, RESULT_CARD.y + 20, 378, RESULT_CARD.height - 60)
+RESULT_WORDS = pygame.Rect(RESULT_STAGE.right + 20, RESULT_CARD.y, RESULT_CARD.right - 24 - RESULT_STAGE.right - 20,
+                           RESULT_CARD.height)
+
 TICK = 0.125                # seconds per game tick
 CAPTURE_TIME = 1.7          # the "CAUGHT!" interruption
 MOVE_KEYS = {
@@ -626,7 +632,7 @@ class PlayScreen:
                 if progress.help_offered(self.level.number):
                     self.selected = 1
             entries.append(("PICK A JOB", "jobs"))
-        self.menu = self._column(entries, 492, width=440, centre=WINDOW_WIDTH // 2 + 150)
+        self.menu = self._column(entries, 492, width=440, centre=RESULT_WORDS.centerx)
 
     # ------------------------------------------------------------------- draw --
     def draw(self, surface):
@@ -642,7 +648,7 @@ class PlayScreen:
         self._draw_left(surface)
         self._draw_right(surface)
         self._draw_bottom(surface)
-        if self.tech and self.phase in ("play", "capture"):
+        if self.tech and self.phase == "play":        # not under the CAUGHT! card: its words would sit on these
             self._draw_tech(surface)
         if self.coach and self.phase == "play":
             kit.panel(surface, (WINDOW_WIDTH // 2 - 290, 48, 580, 34), kit.BLUE, radius=12, drop=3, width=3)
@@ -683,10 +689,18 @@ class PlayScreen:
         if self.show_risk:
             status = self.risk.status if self.risk else "loading"
             chips.append(("RISK MAP" if status == "ready" else "RISK MAP: " + status.upper(), kit.ORANGE))
-        x = BOARD_X + BOARD_W // 2 - (len(chips) - 1) * 95
+        if not chips:
+            return
+        # On the top wall of the vault; one row lower while the "AI is playing" banner is there.
+        y = BOARD_Y + (58 if self.coach and self.phase == "play" else 20)
+        gap, face = 26, kit.font(17, "comic")
+        total = sum(face.size(words)[0] + 6 for words, _colour in chips) + gap * (len(chips) - 1)
+        size = 17 if total <= BOARD_W - 24 else 13
+        face = kit.font(size, "comic")
+        x = BOARD_X + BOARD_W // 2 - (sum(face.size(words)[0] + 6 for words, _colour in chips) + gap * (len(chips) - 1)) // 2
         for words, colour in chips:
-            kit.text(surface, words, 17, colour, (x, BOARD_Y + 20), family="comic", outline=kit.INK)
-            x += 190
+            box = kit.text(surface, words, size, colour, (x, y), "midleft", family="comic", outline=kit.INK)
+            x = box.right + gap
 
     def _draw_top(self, surface):
         game = self.game
@@ -709,7 +723,7 @@ class PlayScreen:
         game, x = self.game, 40
         portrait = kit.picture(f"crew/{self.thief.key}_walk1", 62)
         surface.blit(portrait, portrait.get_rect(center=(x, 84)))
-        kit.text(surface, self.thief.name.upper(), 17, kit.YELLOW, (x, 128), family="comic")
+        kit.fitted(surface, self.thief.name.upper(), 17, kit.YELLOW, (x, 128), width=76, family="comic")
         for life in range(LIVES):
             kit.heart(surface, (x - 22 + life * 22, 152), 8, life < game.lives)
         kit.text(surface, "ENERGY", 13, kit.CREAM, (x, 190), family="comic")
@@ -718,11 +732,11 @@ class PlayScreen:
         kit.text(surface, str(int(game.thief.energy)), 15, kit.MINT if energy > 0.3 else kit.RED, (x, 230))
         key = kit.picture("props/key", 36) if game.thief.has_key else kit.dimmed("props/key", 36)
         surface.blit(key, key.get_rect(center=(x, 300)))
-        kit.text(surface, "CODE " + game.code if game.thief.has_key else "KEY", 13,
-                 kit.YELLOW if game.thief.has_key else kit.CREAM, (x, 332), family="comic")
+        kit.fitted(surface, "CODE " + game.code if game.thief.has_key else "KEY", 13,
+                   kit.YELLOW if game.thief.has_key else kit.CREAM, (x, 332), width=76, family="comic")
         gold = kit.picture("props/gold", 34) if game.thief.has_loot else kit.dimmed("props/gold", 34)
         surface.blit(gold, gold.get_rect(center=(x, 388)))
-        kit.text(surface, f"LOOT x{game.thief.loot_count}", 13, kit.CREAM, (x, 418), family="comic")
+        kit.fitted(surface, f"LOOT x{game.thief.loot_count}", 13, kit.CREAM, (x, 418), width=76, family="comic")
         if self.show_route and self.brain is not None:
             risky = self._risk_cost() is not None
             kit.text(surface, "GLASSBRAIN", 11, kit.MINT, (x, 536), family="comic")
@@ -745,13 +759,14 @@ class PlayScreen:
             slots.append((str(index + 1), f"props/{key}", game.can_use(key), GADGETS_BY_KEY[key].name.upper()))
         for rect, (hot, picture, ready, label) in zip(self._slot_rects(), slots):
             kit.panel(surface, rect, (88, 60, 96) if ready else (56, 40, 62), radius=12, drop=4, width=3)
-            image = kit.picture(picture, 40) if ready else kit.dimmed(picture, 40)
+            tall = kit.fit_picture(picture, 46, 40).get_height()         # the keycard is wide: it must fit the slot too
+            image = kit.picture(picture, tall) if ready else kit.dimmed(picture, tall)
             surface.blit(image, image.get_rect(center=rect.center))
             pygame.draw.circle(surface, kit.YELLOW if ready else kit.GREY, rect.topleft, 11)
             pygame.draw.circle(surface, kit.INK, rect.topleft, 11, 2)
             kit.text(surface, hot, 13, kit.INK, rect.topleft)
-            kit.text(surface, label, 12, kit.CREAM if ready else kit.GREY, (rect.centerx, rect.bottom + 14),
-                     family="comic")
+            kit.fitted(surface, label, 12, kit.CREAM if ready else kit.GREY, (rect.centerx, rect.bottom + 14),
+                       width=76, family="comic")
         if not game.move_ready() and not game.is_over():
             rect = self._slot_rects()[0]
             kit.text(surface, f"{game.move_cooldown / 8.0:.1f}s", 15, kit.CREAM, rect.center, outline=kit.INK)
@@ -764,17 +779,18 @@ class PlayScreen:
     def _draw_bottom(self, surface):
         y = BOARD_Y + BOARD_H + 20
         words = self.speech if self.speech_time > 0 else writing.IDLE_LINES[int(self.time / 9) % len(writing.IDLE_LINES)]
-        size = 17 if len(words) < 70 else 14
-        width = min(760, kit.font(size, "bubble").size(words)[0] + 40)
+        hint = ("V vent   " if self.level.vents else "") + "G GlassBrain   H risk map   T tech notes   P pause"
+        if not self.trap_ok:
+            right = kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
+                             (BOARD_X + BOARD_W, y), "midright")
+        else:
+            right = kit.text(surface, hint, 14, (170, 150, 176), (BOARD_X + BOARD_W, y), "midright")
+        room = right.left - 20 - BOARD_X            # the bubble may grow as far as the words on the right
+        size = kit.fit_size(words, 17, room - 40, "bubble", smallest=11)
+        width = min(room, kit.font(size, "bubble").size(words)[0] + 40)
         rect = pygame.Rect(BOARD_X, y - 15, max(300, width), 30)
         kit.panel(surface, rect, kit.CREAM if self.speech_time > 0 else kit.PAPER, radius=10, drop=3, width=3)
         kit.text(surface, words, size, kit.INK, rect.center, family="bubble")
-        hint = ("V vent   " if self.level.vents else "") + "G GlassBrain   H risk map   T tech notes   P pause"
-        if not self.trap_ok:
-            kit.text(surface, "TRAP DETECTOR: not enough energy left to finish!", 15, kit.RED,
-                     (BOARD_X + BOARD_W, y), "midright")
-        else:
-            kit.text(surface, hint, 14, (170, 150, 176), (BOARD_X + BOARD_W, y), "midright")
 
     def _draw_tech(self, surface):
         lines = [("TECH NOTES  (T hides)", kit.YELLOW)]
@@ -800,13 +816,15 @@ class PlayScreen:
                 lines.append((f"   Q[{name}] = {value:.2f}", kit.CREAM))
             lines.append((f"reward of last step: {notes['reward']:+.1f}   A* plans: {notes['plans']}", kit.CREAM))
         height = 14 + len(lines) * 19
-        rect = pygame.Rect(BOARD_X + 8, BOARD_Y + BOARD_H - height - 8, 470, height)
+        face = kit.font(14)
+        width = min(BOARD_W - 16, max(470, max(face.size(words)[0] for words, _colour in lines) + 28))
+        rect = pygame.Rect(BOARD_X + 8, BOARD_Y + BOARD_H - height - 8, width, height)
         box = hires.Layer(rect.size, pygame.SRCALPHA)
         pygame.draw.rect(box, (24, 14, 32, 215), box.get_rect(), border_radius=10)
         surface.blit(box, rect)
         pygame.draw.rect(surface, kit.INK, rect, 2, border_radius=10)
         for index, (words, colour) in enumerate(lines):
-            kit.text(surface, words, 14, colour, (rect.x + 12, rect.y + 16 + index * 19), "midleft")
+            kit.fitted(surface, words, 14, colour, (rect.x + 12, rect.y + 16 + index * 19), "midleft", rect.width - 24)
 
     def _draw_brief(self, surface):
         kit.shade(surface, 190)
@@ -909,76 +927,86 @@ class PlayScreen:
         kit.text(surface, "A wrong code raises the alert.", 14, kit.RED, (card.centerx, card.bottom - 22))
 
     def _draw_debrief(self, surface):
+        """
+        The card at the end of a job.  It has two parts that never meet: the figures stand
+        in RESULT_STAGE on the left, and every word is in RESULT_WORDS on the right, fitted
+        to that column's width (kit.fitted), so a long name or a big number cannot run off
+        the card or onto a picture.
+        """
         summary = self.summary
         kit.shade(surface, int(min(175, self.phase_time * 500)))
-        card = pygame.Rect(130, 50, 1020, 620)
+        card, stage, words = RESULT_CARD, RESULT_STAGE, RESULT_WORDS
         kit.panel(surface, card, kit.CREAM, radius=24)
-        won = summary["won"]
-        left = card.x + 250
-        if won:
-            kit.title(surface, "ESCAPED!", 80, (card.centerx + 150, card.y + 62), kit.YELLOW)
+        x, wide = words.centerx, words.width
+        if summary["won"]:
+            kit.title(surface, "ESCAPED!", 80, (x, card.y + 62), kit.YELLOW)
             shown = min(summary["stars"], int(self.phase_time / 0.35))
-            kit.stars(surface, shown, (card.centerx + 150, card.y + 136), 24, 10)
-            pose = kit.picture(f"crew/{self.thief.key}_pose", 400)
-            surface.blit(pose, pose.get_rect(midbottom=(left - 20, card.bottom - 40)))
+            kit.stars(surface, shown, (x, card.y + 134), 24, 10)
+            kit.paragraph(surface, writing.WIN_LINES[self.thief.key][self.level.number % 3], 17, kit.PLUM,
+                          (stage.x, card.y + 112, stage.width, 60), family="bubble", anchor="midtop")
+            pose = kit.fit_picture(f"crew/{self.thief.key}_pose", stage.width, 400)
+            surface.blit(pose, pose.get_rect(midbottom=(stage.centerx, stage.bottom)))
             guard = kit.picture(f"guard/dazed{int(self.time * 6) % 3}", 130)
-            surface.blit(guard, guard.get_rect(midbottom=(left + 150, card.bottom - 40)))
-            x = card.centerx + 150
+            surface.blit(guard, guard.get_rect(midbottom=(stage.right + 22, stage.bottom)))
             name, comment = summary["grade"]
-            kit.text(surface, f"You took {summary['steps']} steps   /   shortest route is {summary['par']}", 22,
-                     kit.INK, (x, card.y + 186), family="comic")
-            kit.text(surface, f"ROUTE GRADE:  {name}", 24, kit.TEAL, (x, card.y + 218), family="comic")
-            kit.text(surface, comment, 16, kit.PLUM, (x, card.y + 244), family="bubble")
+            kit.fitted(surface, f"You took {summary['steps']} steps   /   shortest route is {summary['par']}", 22,
+                       kit.INK, (x, card.y + 180), width=wide, family="comic")
+            kit.fitted(surface, f"ROUTE GRADE:  {name}", 24, kit.TEAL, (x, card.y + 212), width=wide, family="comic")
+            kit.fitted(surface, comment, 16, kit.PLUM, (x, card.y + 238), width=wide, family="bubble")
             facts = [f"Lives left {summary['lives']} / {LIVES}", f"Spotted {summary['times_seen']}x"]
             if summary["assisted"]:
                 facts.append("AI assisted: 1 star at most")
-            kit.text(surface, "   /   ".join(facts), 15, kit.INK, (x, card.y + 272))
+            kit.fitted(surface, "   /   ".join(facts), 15, kit.INK, (x, card.y + 266), width=wide)
             table = rating.planner_table(self.level)
             cells = "     ".join(f"{label}: {steps} steps, {explored} explored" for label, steps, explored in table)
-            kit.text(surface, "Same job, no guards:  " + cells, 12, kit.PLUM, (x, card.y + 296), bold=False)
+            kit.fitted(surface, "Same job, no guards:  " + cells, 12, kit.PLUM, (x, card.y + 290), width=wide, bold=False)
             jobs = challenges.for_job(self.level.number)
-            if jobs:
-                slot = x - 300
-                for key, name, _words in jobs:
-                    done = key in self.medals_now
-                    kit.star(surface, (slot + 8, card.y + 322), 8, kit.YELLOW if done else (200, 184, 160))
-                    label = name + ("  NEW!" if key in self.new_medals else "")
-                    kit.text(surface, label, 14, kit.TEAL if done else (150, 132, 130), (slot + 22, card.y + 322), "midleft")
-                    slot += 200
-            y = card.y + 352
+            for index, (key, name, _words) in enumerate(jobs):        # one equal share of the column each
+                done = key in self.medals_now
+                label = name + ("  NEW!" if key in self.new_medals else "")
+                room = wide // len(jobs)
+                size = kit.fit_size(label, 14, room - 34)
+                left = words.x + index * room + (room - 22 - kit.font(size).size(label)[0]) // 2
+                kit.star(surface, (left + 8, card.y + 316), 8, kit.YELLOW if done else (200, 184, 160))
+                kit.text(surface, label, size, kit.TEAL if done else (150, 132, 130), (left + 22, card.y + 316), "midleft")
+            # What this run won, one row each: a picture, a heading and a line under it.  The rows
+            # start at the left edge of the buttons below and end at the edge of the column.
+            prizes = []
             if self.unlocked:
                 gadget = GADGETS_BY_KEY[self.unlocked]
-                icon = kit.picture(f"props/{gadget.key}", 44)
-                surface.blit(icon, icon.get_rect(center=(x - 190, y + 6)))
-                kit.text(surface, f"UNLOCKED: {gadget.name.upper()}  -  {gadget.text}", 16, kit.TEAL, (x - 160, y + 6), "midleft")
-                y += 40
+                prizes.append((f"props/{gadget.key}", f"UNLOCKED: {gadget.name.upper()}", gadget.text, kit.TEAL))
             for key in self.new_trophies[:2]:
-                title, words = ACHIEVEMENT_NAMES[key]
-                icon = kit.picture("props/trophy", 30)
-                surface.blit(icon, icon.get_rect(center=(x - 190, y + 4)))
-                kit.text(surface, f"{title}:  {words}", 14, kit.INK, (x - 166, y + 4), "midleft")
-                y += 30
-            kit.text(surface, writing.WIN_LINES[self.thief.key][self.level.number % 3], 17, kit.PLUM,
-                     (left - 10, card.y + 150), family="bubble")
+                title, text = ACHIEVEMENT_NAMES[key]
+                prizes.append(("props/trophy", "TROPHY: " + title.upper(), text, kit.INK))
+            edge = self.menu[0].rect.x if self.menu else x - 220
+            room = words.right - (edge + 56)
+            for index, (art, head, body, colour) in enumerate(prizes):
+                y = card.y + 346 + index * 34
+                icon = kit.fit_picture(art, 44, 30)
+                surface.blit(icon, icon.get_rect(center=(edge + 22, y)))
+                kit.fitted(surface, head, 14, colour, (edge + 56, y - 8), "midleft", room)
+                kit.fitted(surface, body, 13, kit.PLUM, (edge + 56, y + 9), "midleft", room, bold=False)
         else:
-            words = "OUT OF ENERGY" if summary["status"] == rules.STATUS_EXHAUSTED else "BUSTED!"
-            kit.title(surface, words, 84, (card.centerx + 150, card.y + 76), kit.RED)
-            caught = kit.picture(f"crew/{self.thief.key}_caught", 300)
-            surface.blit(caught, caught.get_rect(midbottom=(left - 60, card.bottom - 40)))
-            guard = kit.picture("guard/laugh", 250)
-            surface.blit(guard, guard.get_rect(midbottom=(left + 130, card.bottom - 40)))
-            x = card.centerx + 150
-            kit.text(surface, writing.GAME_OVER_LINES[self.level.number % 3], 20, kit.INK, (x, card.y + 150), family="bubble")
+            title = "OUT OF ENERGY" if summary["status"] == rules.STATUS_EXHAUSTED else "BUSTED!"
+            kit.fitted(surface, title, 84, kit.RED, (x, card.y + 76), width=wide, family="comic",
+                       outline=kit.INK, shadow=kit.INK)
+            caught = kit.picture(f"crew/{self.thief.key}_caught", 280)
+            surface.blit(caught, caught.get_rect(midbottom=(stage.x + 122, stage.bottom)))
+            guard = kit.picture("guard/laugh", 235)
+            surface.blit(guard, guard.get_rect(midbottom=(stage.right - 92, stage.bottom)))
+            kit.fitted(surface, writing.GAME_OVER_LINES[self.level.number % 3], 20, kit.INK, (x, card.y + 150),
+                       width=wide, family="bubble")
             note = pygame.Rect(x - 250, card.y + 190, 500, 150)
             kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
-            kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 22), "midleft")
+            kit.fitted(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 22), "midleft", note.width - 32)
             kit.paragraph(surface, self.rejection[1], 14, kit.INK, (note.x + 16, note.y + 40, note.width - 32, 100),
                           line_gap=4, bold=False)
             if self.app.progress.help_offered(self.level.number) and coach_available():
-                kit.text(surface, "Stuck? Our AI can show you the way. It was trained for this.", 16, kit.TEAL,
-                         (x, card.y + 372))
+                kit.fitted(surface, "Stuck? Our AI can show you the way. It was trained for this.", 16, kit.TEAL,
+                           (x, card.y + 372), width=wide)
             for key in self.new_trophies[:1]:
                 title, text = ACHIEVEMENT_NAMES[key]
-                kit.text(surface, f"Trophy: {title}  -  {text}", 14, kit.PLUM, (x, card.y + 400))
+                kit.fitted(surface, "TROPHY: " + title.upper(), 14, kit.INK, (x, card.y + 398), width=wide)
+                kit.fitted(surface, text, 13, kit.PLUM, (x, card.y + 416), width=wide, bold=False)
         for index, button in enumerate(self.menu):
             button.draw(surface, index == self.selected)

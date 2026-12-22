@@ -66,8 +66,11 @@ FONT_FILES = {
     # family -> (regular file, bold file)
     "ui": ("ChakraPetch-Medium.ttf", "ChakraPetch-Bold.ttf"),
     "light": ("ChakraPetch-Regular.ttf", "ChakraPetch-SemiBold.ttf"),
-    "display": ("Bangers-Regular.ttf", "Bangers-Regular.ttf"),      # headings, as in the campaign
-    "comic": ("Bangers-Regular.ttf", "Bangers-Regular.ttf"),
+    # Headings.  This is Bangers with two digits redrawn: the 1 stands on a foot and the 7
+    # has a bar through it.  In the original the two are the same slanted stroke, which is
+    # no good for a door code.  (Bangers-Regular.ttf, the untouched font, is kept beside it.)
+    "display": ("Bangers-ClearDigits.ttf", "Bangers-ClearDigits.ttf"),
+    "comic": ("Bangers-ClearDigits.ttf", "Bangers-ClearDigits.ttf"),
     "bubble": ("ComicNeue-Bold.ttf", "ComicNeue-Bold.ttf"),
 }
 FALLBACK_FONTS = "segoeui,calibri,helveticaneue,arial,dejavusans"

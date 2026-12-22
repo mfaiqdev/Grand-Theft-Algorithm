@@ -127,6 +127,31 @@ def text(surface, words, size, colour, position, anchor="center", family="ui",
     return rect
 
 
+def fit_size(words, size, width, family="ui", bold=True, smallest=None, pad=0):
+    """The largest type, from 'size' down, at which the words are no wider than 'width'.
+    It stops at 'smallest' (two thirds of the size unless given)."""
+    floor = smallest or max(9, size * 2 // 3)
+    while size > floor and font(size, family, bold).size(str(words))[0] + pad > width:
+        size -= 1
+    return size
+
+
+def fitted(surface, words, size, colour, position, anchor="center", width=WINDOW_WIDTH, family="ui",
+           outline=None, shadow=None, bold=True, smallest=None):
+    """One line that stays inside 'width': the type is made a little smaller until the words
+    fit.  Use it wherever the words change (a name, a number, a sentence from a list) and the
+    room for them does not."""
+    pad = (6 if outline else 0) + (max(2, size // 12) if shadow else 0)
+    size = fit_size(words, size, width, family, bold, smallest, pad)
+    return text(surface, words, size, colour, position, anchor, family, outline, shadow, bold)
+
+
+def fit_picture(name, width, height, flip=False):
+    """The picture as tall as 'height', or smaller if that would make it wider than 'width'."""
+    image = picture(name, height, flip=flip)
+    return image if image.get_width() <= width else picture(name, width=width, flip=flip)
+
+
 def title(surface, words, size, position, colour=YELLOW, anchor="center"):
     return text(surface, words, size, colour, position, anchor, family="comic", outline=INK, shadow=INK)
 

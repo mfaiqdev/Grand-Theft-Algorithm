@@ -305,7 +305,8 @@ class JobsScreen(Screen):
             if progress.is_cleared(level.number):
                 kit.stars(surface, progress.stars(level.number), (card.right - 52, card.y + 30), 10, 2)
                 medals = progress.medal_count(level.number)
-                kit.text(surface, f"{medals}/3 medals", 12, kit.CREAM, (card.right - 52, card.y + 132), outline=kit.INK)
+                kit.text(surface, f"{medals}/3 medals", 12, kit.CREAM, (card.right - 24, card.y + 130), "midright",
+                         outline=kit.INK)
             kit.text(surface, level.name.upper(), 23, kit.INK if open_job else (120, 104, 110),
                      (card.centerx, card.bottom - 24), family="comic")
         level = LEVELS[self.selected] if self.selected < len(LEVELS) else None

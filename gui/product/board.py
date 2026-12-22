@@ -322,7 +322,8 @@ def draw_guard(surface, feet, kind, time, walked=0.0, moving=False, flip=False, 
         for z in range(letters):                             # they float up from his head, growing
             rise = (time * 0.7 + z / 3.0) % 1.0
             kit.text(surface, "Z", int((11 + rise * 9) * max(1.0, scale * 0.8)), kit.CREAM,
-                     (head[0] - side * rise * 10 * scale, head[1] - rise * 30 * scale), family="comic", outline=kit.INK)
+                     (head[0] - side * rise * 10 * scale, max(BOARD_Y + 14, head[1] - rise * 30 * scale)),
+                     family="comic", outline=kit.INK)
     return box
 
 
@@ -1075,14 +1076,25 @@ class Board:
         surface.blit(dark, (BOARD_X, BOARD_Y))
 
     def _draw_effects(self, surface):
+        written = []                    # where this frame's shouted words are, so that two never share a spot
         for effect in self.effects:
             t = effect["age"] / effect["life"]
             kind = effect["kind"]
             if kind == "word":
                 x, y = effect["at"]
                 grow = min(1.0, t * 6)
-                kit.text(surface, effect["text"], int(effect["size"] * (0.6 + 0.4 * grow)), effect["colour"],
-                         (x, y - 34 - t * 26), family="comic", outline=kit.INK)
+                size = int(effect["size"] * (0.6 + 0.4 * grow))
+                half = kit.font(size, "comic").size(effect["text"])[0] // 2 + 8
+                # Kept on the board (not over the side panels) and under the row of timers at its top.
+                x = max(BOARD_X + half, min(BOARD_X + BOARD_W - half, x))
+                y = max(BOARD_Y + 58, y - 34 - t * 26)
+                box = kit.text(None, effect["text"], size, effect["colour"], (x, y), family="comic", outline=kit.INK)
+                step = 0                # two shouts at once (SPOTTED! and a gadget): the later one moves down a line
+                while step < 6 and any(box.colliderect(other) for other in written):
+                    box.y += box.height
+                    step += 1
+                written.append(box)
+                kit.text(surface, effect["text"], size, effect["colour"], box.center, family="comic", outline=kit.INK)
             elif kind == "ring":
                 radius = int(effect["reach"] * t) + 6
                 pygame.draw.circle(surface, effect["colour"], effect["at"], radius, max(1, int(6 * (1 - t))))

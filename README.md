@@ -114,8 +114,10 @@ beyond the fonts:
   file and run `python -m gui.soundlab` (it writes OGG if `ffmpeg` is
   installed, otherwise WAV; the game plays either).
 * **Fonts** (`assets/fonts/`, SIL Open Font License, licence files included):
-  Bebas Neue, Chakra Petch, Bangers, Comic Neue. If a font file is missing the
-  game falls back to a system font.
+  Bebas Neue, Chakra Petch, Bangers, Comic Neue. Headings use
+  `Bangers-ClearDigits.ttf`, a copy of Bangers with the 1 and the 7 redrawn so
+  that a door code cannot be misread. If a font file is missing the game falls
+  back to a system font.
 
 The game needs no new Python package: only what `requirements.txt` already lists.
 

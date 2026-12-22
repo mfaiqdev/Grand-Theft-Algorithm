@@ -2043,3 +2043,182 @@ class SharpPictureTests(unittest.TestCase):
                 frames(4)
                 key(pygame.K_g)
                 frames(4)
+
+
+class WordsStayInPlaceTests(unittest.TestCase):
+    """Words fit the room they are given, stay off the pictures, and a 1 never looks like a 7."""
+
+    @classmethod
+    def setUpClass(cls):
+        import pygame
+        pygame.init()
+        cls.pygame = pygame
+        cls.window = pygame.display.set_mode((1280, 720))
+
+    def setUp(self):
+        from gui.app import App
+        from gui.settings import Settings
+        self.folder = tempfile.TemporaryDirectory()
+        self.app = App(self.window, Settings(os.path.join(self.folder.name, "settings.json")))
+        self.app.start_product(Progress(os.path.join(self.folder.name, "save.json")))
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def written(self, draw):
+        """Every line kit.text puts on the screen while draw() runs: [(words, where)]."""
+        from unittest import mock
+        lines, real = [], kit.text
+
+        def text(surface, words, *rest, **named):
+            box = real(surface, words, *rest, **named)
+            if surface is not None:
+                lines.append((str(words), box))
+            return box
+        with mock.patch.object(kit, "text", text):
+            draw()
+        return lines
+
+    def end_job(self, number, thief, won):
+        """Play job 'number' straight to its result card, with as much on the card as it can hold."""
+        from heist import challenges
+        progress = self.app.progress
+        progress.reset(save=False)
+        progress.thief = thief
+        for earlier in range(1, number):
+            progress.record_clear(earlier, 1, 500)
+        self.app.play_job(number)
+        self.app.handle_event(self.pygame.event.Event(self.pygame.KEYDOWN, key=self.pygame.K_RETURN, unicode="", mod=0))
+        screen = self.app.screen
+        screen.game.status = STATUS_WON if won else "exhausted"
+        screen.game.thief.steps_taken = 11118
+        screen.game.times_seen = 17
+        progress.fails[number] = 5                       # so the "Stuck?" line is offered on a lost job
+        screen._finish()
+        screen.phase_time = 9.0
+        from heist.progress import ACHIEVEMENT_NAMES
+        longest = sorted(ACHIEVEMENT_NAMES, key=lambda key: -len("".join(ACHIEVEMENT_NAMES[key])))
+        screen.new_trophies = longest[:2]
+        screen.medals_now = [key for key, _name, _words in challenges.for_job(number)]
+        screen.new_medals = list(screen.medals_now)
+        screen.summary["assisted"] = True
+        return screen
+
+    def test_one_and_seven_are_told_apart(self):
+        """In the heading font the 1 stands on a foot and the 7 has a bar through its middle."""
+        def widths(digit):
+            picture = kit.font(160, "comic").render(digit, True, (255, 255, 255))
+            mask = self.pygame.mask.from_surface(picture)
+            boxes = mask.get_bounding_rects()
+            box = boxes[0].unionall(boxes[1:])
+
+            def band(top, bottom):                      # how wide the ink is between two heights
+                columns = {x for y in range(box.y + int(box.h * top), box.y + int(box.h * bottom))
+                           for x in range(box.x, box.right) if mask.get_at((x, y))}
+                return len(columns)
+            return band(0.42, 0.62), band(0.88, 1.0)
+        one_middle, one_foot = widths("1")
+        seven_middle, seven_foot = widths("7")
+        self.assertGreater(one_foot, one_middle * 1.4)          # a foot under the 1
+        self.assertGreater(seven_middle, seven_foot * 1.3)      # a bar through the 7, no foot
+        from gui import theme
+        for family in ("comic", "display"):                     # both heading families use the redrawn font
+            self.assertEqual(theme.FONT_FILES[family][0], "Bangers-ClearDigits.ttf")
+            self.assertTrue(os.path.exists(os.path.join(theme.ASSET_DIR, "fonts", theme.FONT_FILES[family][0])))
+
+    def test_a_fitted_line_stays_inside_its_room(self):
+        short = kit.fitted(None, "Short", 20, kit.INK, (0, 0), width=300)
+        self.assertEqual(short.height, kit.text(None, "Short", 20, kit.INK, (0, 0)).height)     # left alone
+        words = "A hologram of you. Guards nearby go and arrest it, every single time."
+        self.assertGreater(kit.text(None, words, 20, kit.INK, (0, 0)).width, 300)
+        self.assertLessEqual(kit.fitted(None, words, 20, kit.INK, (0, 0), width=300, smallest=6).width, 300)
+        outlined = kit.fitted(None, "OUT OF ENERGY", 84, kit.RED, (0, 0), width=300, family="comic",
+                              outline=kit.INK, shadow=kit.INK, smallest=10)
+        self.assertLessEqual(outlined.width, 300)
+        wide = kit.fit_picture("props/id", 44, 30)                 # a wide picture is fitted by its width
+        self.assertLessEqual(wide.get_width(), 44)
+        self.assertLessEqual(wide.get_height(), 30)
+
+    def test_result_card_keeps_words_and_figures_apart(self):
+        """Won or lost, any job, any thief: every word is inside the card, in the words' column
+        (or above the figure), above the buttons, and no two lines touch."""
+        from gui.product import play
+        card, stage, column = play.RESULT_CARD, play.RESULT_STAGE, play.RESULT_WORDS
+        self.assertFalse(stage.colliderect(column))
+        for thief in CREW:
+            for level in LEVELS:
+                for won in (True, False):
+                    with self.subTest(job=level.number, thief=thief.key, won=won):
+                        screen = self.end_job(level.number, thief.key, won)
+                        lines = self.written(lambda: screen._draw_debrief(self.window))
+                        buttons = [button.rect for button in screen.menu]
+                        self.assertEqual({button.centerx for button in buttons}, {column.centerx})
+                        loose = [(words, box) for words, box in lines if not any(b.contains(box) for b in buttons)]
+                        self.assertGreater(len(loose), 6)
+                        figure_top = stage.bottom - (400 if won else 280)
+                        for words, box in loose:
+                            self.assertTrue(card.contains(box), words)
+                            if column.contains(box):
+                                self.assertLessEqual(box.bottom, buttons[0].top, words)
+                            else:                       # the thief's one-liner, above their figure
+                                self.assertTrue(stage.contains(box), words)
+                                self.assertLessEqual(box.bottom, figure_top, words)
+                        for index, (words, box) in enumerate(loose):
+                            for other_words, other in loose[index + 1:]:
+                                self.assertFalse(box.inflate(-4, -6).colliderect(other.inflate(-4, -6)),
+                                                 (words, other_words))
+                        if won:                         # the figure itself stays on its side
+                            pose = kit.fit_picture(f"crew/{thief.key}_pose", stage.width, 400)
+                            self.assertLessEqual(pose.get_width(), stage.width)
+
+    def test_timers_shouts_and_tech_notes_have_room(self):
+        from gui.product.board import BOARD_X, BOARD_Y, BOARD_W
+        progress = self.app.progress
+        progress.gadgets = [gadget.key for gadget in GADGETS]
+        progress.thief = "faiq"
+        progress.kit = ["uv", "smoke", "jammer", "decoy"]
+        for number in range(1, 5):
+            progress.record_clear(number, 3, 70)
+        self.app.play_job(5)
+        self.app.handle_event(self.pygame.event.Event(self.pygame.KEYDOWN, key=self.pygame.K_RETURN, unicode="", mod=0))
+        screen = self.app.screen
+        game = screen.game
+        for key in progress.kit:
+            self.assertTrue(game.use_gadget(key))
+        screen.show_risk = True
+        board = self.pygame.Rect(BOARD_X, BOARD_Y, BOARD_W, 640)
+        chips = self.written(lambda: screen._draw_chips(self.window))
+        self.assertEqual(len(chips), 5)                         # cameras, smoke, decoy, UV answer, risk map
+        for index, (words, box) in enumerate(chips):
+            self.assertTrue(board.contains(box), words)
+            for other_words, other in chips[index + 1:]:
+                self.assertFalse(box.colliderect(other), (words, other_words))
+        # Three shouts from the same tile in the same moment: each gets its own line.
+        screen.board.effects.clear()
+        for words in ("SPOTTED!", "CAMERAS OFFLINE", "OVER HERE!"):
+            screen.board.say(words, (0, 0))
+        shouts = self.written(lambda: screen.board._draw_effects(self.window))
+        self.assertEqual(len(shouts), 3)
+        for index, (words, box) in enumerate(shouts):
+            self.assertGreaterEqual(box.left, BOARD_X - 4, words)        # tile (0, 0): pulled in from the side panel
+            self.assertGreaterEqual(box.top, BOARD_Y + 36, words)        # and kept under the row of timers
+            for other_words, other in shouts[index + 1:]:
+                self.assertFalse(box.colliderect(other), (words, other_words))
+        # The tech notes box grows with its longest line.
+        screen.tech, screen.show_route = True, True
+        for _frame in range(30):
+            self.app.update(1 / 30)
+        frames = []
+        real = self.pygame.draw.rect
+
+        def rect(surface, colour, area, width=0, *rest, **named):
+            if width == 2:
+                frames.append(self.pygame.Rect(area))
+            return real(surface, colour, area, width, *rest, **named)
+        from unittest import mock
+        with mock.patch.object(self.pygame.draw, "rect", rect):
+            notes = self.written(lambda: screen._draw_tech(self.window))
+        self.assertEqual(len(frames), 1)
+        self.assertGreater(len(notes), 3)
+        for words, box in notes:
+            self.assertTrue(frames[0].contains(box), words)

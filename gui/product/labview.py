@@ -8,6 +8,7 @@ ONE method replaced: draw_view.  Everything the screens and the tests rely on
 tile lists) is inherited untouched, so the demonstrations behave exactly as
 before.  Only the picture changes: peach floor, teal and pink blocks, the
 cartoon thief and guards, the same beams.  No screen shows the old look.
+A search is shown by its path alone; the tiles it expanded are not drawn.
 """
 
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from gui.product import kit
 from gui.product.board import Board, BOARD_X, BOARD_Y, BOARD_W, BOARD_H, TILE
 from gui.renderer import Renderer
 from gui.theme import COLORS, WINDOW_WIDTH, WINDOW_HEIGHT
-from heist.levels import level_for_seed
+from heist.levels import level_for_seed, generated_paint
 
 LAB_THIEF = "faiq"          # the picture used for the thief in the Lab
 
@@ -36,9 +37,7 @@ class LabLevel:
     def wall_paint(self, x, y):
         if self.job is not None:
             return self.job.wall_paint(x, y)
-        if x in (0, self.width - 1) or y in (0, self.height - 1):
-            return "frame"
-        return "pink" if (x // 3 + y // 2 + self.seed) % 3 == 0 else "teal"
+        return generated_paint(x, y, self.seed, self.width, self.height)
 
 
 class _LabSecurity:
@@ -121,12 +120,12 @@ class ComicRenderer(Renderer):
                 self.risk_overlay.update((WINDOW_WIDTH, WINDOW_HEIGHT), lambda x, y: pygame.Rect(
                     BOARD_X + x * TILE, BOARD_Y + y * TILE, TILE, TILE))
                 self.risk_overlay.draw(surface)
-        brain = None
-        if self.explored_tiles or self.frontier_tiles:
-            brain = (list(self.explored_tiles), list(self.frontier_tiles))
         alpha = min(1.0, self._since / max(0.01, self.tick_seconds))
+        # Only the path is drawn on the map.  What the search expanded stays in the
+        # GlassBrain panel (the numbers and the MinHeap rows), where it cannot be
+        # mistaken for a route.
         board.draw(canvas, _LabGame(self.game), alpha, self.time, route=list(self.path_tiles) or None,
-                   overlay=overlay, brain=brain)
+                   overlay=overlay)
         view = canvas.subsurface((BOARD_X, BOARD_Y, BOARD_W, BOARD_H))
         if rect.size == view.get_size():
             screen.blit(view, rect.topleft)

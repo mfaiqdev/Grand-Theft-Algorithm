@@ -276,20 +276,10 @@ class JobsScreen(Screen):
 
     @staticmethod
     def _thumbnail(level):
+        """The job's vault in small: the same floor, walls and frame the board draws."""
         def build():
-            image = pygame.Surface((28, 16))
-            vault = level.build_vault()
-            paint = {"teal": (28, 180, 142), "pink": (240, 104, 152), "frame": (78, 92, 152)}
-            for y in range(16):
-                for x in range(28):
-                    if vault.grid[y][x] == "#":
-                        colour = paint[level.wall_paint(x, y)]
-                    elif vault.is_restricted(x, y):
-                        colour = (240, 128, 112)
-                    else:
-                        colour = (247, 180, 130)
-                    image.set_at((x, y), colour)
-            return pygame.transform.scale(image, (238, 136))
+            from gui.product.board import Board
+            return pygame.transform.smoothscale(Board(level, level.build_vault()).still(), (238, 136))
         return kit.remember(("thumb", level.number), build)
 
     def draw(self, surface):
@@ -395,7 +385,7 @@ HOW_ROWS = [
     ("Q  /  1 - 4", "Q is your signature stun (needs a guard in reach, then cools down). 1-4 use your packed gadgets."),
     ("LOCKS", "The key's tag has a code; the red lock asks for it its own way. No key? Some locks take a PIN riddle (E)."),
     ("LOCKDOWN", "In an alarm, security can shut the door you opened. It reopens by itself and then needs a rest."),
-    ("G  H  T", "G: GlassBrain, watch A* search and see its route. H: learned risk map, and A* avoids it. T: tech notes."),
+    ("G  H  T", "G: GlassBrain, the A* route to your next objective. H: learned risk map, and A* avoids it. T: tech notes."),
     ("POWER CUT", "Bijli gayi! For a few seconds you see only guards, cameras and their beams. It comes back."),
     ("STUCK?", "Pause (P) and pick 'Need a hand?'. The trained Thief AI plays the job. Space takes over."),
     ("STARS", "Escape. Escape without losing a life. Do it in at most 1.6 times the shortest route."),
@@ -427,7 +417,9 @@ class HowScreen(Screen):
 
 
 class TrophiesScreen(Screen):
+    """Every trophy on one screen: two columns, as many rows as it takes, sized to fit."""
     backdrop = kit.PLUM
+    TOP, BOTTOM = 124, 704      # the cards are laid out between these two lines
 
     def __init__(self, app):
         super().__init__(app)
@@ -435,50 +427,102 @@ class TrophiesScreen(Screen):
 
     def on_action(self, action):
         self.app.show_home()
+
+    def cards(self):
+        """[(trophy, rectangle)]: the row height shrinks until all of them fit on the screen."""
+        rows = (len(ACHIEVEMENTS) + 1) // 2
+        step = min(94, (self.BOTTOM - self.TOP) // rows)
+        placed = []
+        for index, trophy in enumerate(ACHIEVEMENTS):
+            card = pygame.Rect(70 + (index % 2) * 580, self.TOP + (index // 2) * step, 560, step - 12)
+            if index == len(ACHIEVEMENTS) - 1 and index % 2 == 0:
+                card.centerx = CX               # an odd one out sits in the middle of the last row
+            placed.append((trophy, card))
+        return placed
 
     def draw(self, surface):
         surface.blit(kit.sunburst(kit.PLUM), (0, 0))
         earned = self.app.progress.achievements
         kit.title(surface, "TROPHY CABINET", 60, (CX, 52))
         kit.text(surface, f"{len(earned)} of {len(ACHIEVEMENTS)} earned", 16, kit.CREAM, (CX, 100))
-        for index, (key, name, words) in enumerate(ACHIEVEMENTS):
-            card = pygame.Rect(70 + (index % 2) * 580, 128 + (index // 2) * 94, 560, 82)
+        for (key, name, words), card in self.cards():
             have = key in earned
             kit.panel(surface, card, kit.CREAM if have else (120, 104, 116), radius=14, drop=4)
-            icon = kit.picture("props/trophy", 52) if have else kit.dimmed("props/trophy", 52)
+            size = min(52, card.height - 20)
+            icon = kit.picture("props/trophy", size) if have else kit.dimmed("props/trophy", size)
             surface.blit(icon, icon.get_rect(center=(card.x + 50, card.centery)))
-            kit.text(surface, name.upper(), 24, kit.INK if have else (62, 50, 62), (card.x + 98, card.y + 28), "midleft", family="comic")
-            kit.text(surface, words, 14, kit.PLUM if have else (62, 50, 62), (card.x + 98, card.y + 56), "midleft")
+            kit.text(surface, name.upper(), 23, kit.INK if have else (62, 50, 62), (card.x + 98, card.centery - 13),
+                     "midleft", family="comic")
+            kit.text(surface, words, 14, kit.PLUM if have else (62, 50, 62), (card.x + 98, card.centery + 14), "midleft")
         self.draw_buttons(surface)
 
 
 class CreditsScreen(Screen):
+    """The credits roll up the middle of the screen in one centred column and fade
+    at both ends.  The crew runs along the bottom, below the text, with the guard after them."""
+    TOP, BOTTOM = 76, 548       # the credits are shown between these two lines
+    FADE = 56                   # ...and fade in and out over this many pixels
+    SPEED = 46                  # pixels a second
+    WIDTH = 820                 # a line of the smaller text wraps at this width
+    GAP = 46                    # between two entries
+    GROUND = 704                # where the runners' feet are
+
     def __init__(self, app):
         super().__init__(app)
         self.buttons = [self.back_button()]
+        self.lines, self.height = self._lay_out()
+
+    def _lay_out(self):
+        """[(how far down, kind, words)] for every line, and the height of the whole roll."""
+        lines, y = [], 0
+        for index, (head, body) in enumerate(writing.CREDITS):
+            lines.append((y, "title" if index == 0 else "head", head if index == 0 else head.upper()))
+            y += 78 if index == 0 else 44
+            for line in kit.wrap(body, 17, self.WIDTH, "bubble"):
+                lines.append((y, "body", line))
+                y += 24
+            y += self.GAP
+        return lines, y - self.GAP
 
     def on_action(self, action):
         self.app.show_home()
 
+    def _fade(self):
+        """White, clear at the top and bottom edge: multiplied onto the roll it fades the text there."""
+        def build():
+            tall = self.BOTTOM - self.TOP
+            mask = pygame.Surface((WINDOW_WIDTH, tall), pygame.SRCALPHA)
+            mask.fill((255, 255, 255, 255))
+            for row in range(self.FADE):
+                shade = (255, 255, 255, int(255 * row / float(self.FADE)))
+                pygame.draw.line(mask, shade, (0, row), (WINDOW_WIDTH, row))
+                pygame.draw.line(mask, shade, (0, tall - 1 - row), (WINDOW_WIDTH, tall - 1 - row))
+            return mask
+        return kit.remember("credits_fade", build)
+
     def draw(self, surface):
         surface.blit(kit.sunburst(kit.TEAL), (0, 0))
-        scroll = 720 - self.time * 46
-        height = len(writing.CREDITS) * 120 + 760
-        scroll = 720 - (self.time * 46) % height
-        for index, (head, body) in enumerate(writing.CREDITS):
-            y = scroll + index * 120
-            if -80 < y < WINDOW_HEIGHT + 40:
-                if index == 0:
-                    kit.title(surface, head, 70, (CX, y))
-                else:
-                    kit.text(surface, head.upper(), 32, kit.YELLOW, (CX, y), family="comic", outline=kit.INK)
-                kit.text(surface, body, 17, kit.CREAM, (CX, y + 40), family="bubble")
+        tall = self.BOTTOM - self.TOP
+        roll = kit.remember("credits_roll", lambda: pygame.Surface((WINDOW_WIDTH, tall), pygame.SRCALPHA))
+        roll.fill((0, 0, 0, 0))
+        top = tall - (self.time * self.SPEED) % (self.height + tall + 60)       # starts below, leaves at the top
+        for down, kind, words in self.lines:
+            y = top + down
+            if not -90 < y < tall + 10:
+                continue
+            if kind == "title":
+                kit.title(roll, words, 70, (CX, y), anchor="midtop")
+            elif kind == "head":
+                kit.text(roll, words, 32, kit.YELLOW, (CX, y), "midtop", family="comic", outline=kit.INK)
+            else:
+                kit.text(roll, words, 17, kit.CREAM, (CX, y), "midtop", family="bubble")
+        roll.blit(self._fade(), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        surface.blit(roll, (0, self.TOP))
         frame = int(self.time * 8) % 3
+        guard_x = (self.time * 150) % (WINDOW_WIDTH + 900) - 160                # the guard, and the crew ahead of him
+        guard = kit.picture(f"guard/walk{frame}", 124)
+        surface.blit(guard, guard.get_rect(midbottom=(guard_x, self.GROUND)))
         for index, thief in enumerate(CREW):
-            x = (self.time * 150 + index * 150) % (WINDOW_WIDTH + 700) - 250
-            image = kit.picture(f"crew/{thief.key}_walk{frame}", 110)
-            surface.blit(image, image.get_rect(midbottom=(x, 706)))
-        x = (self.time * 150 - 330) % (WINDOW_WIDTH + 700) - 250
-        guard = kit.picture(f"guard/walk{frame}", 120)
-        surface.blit(guard, guard.get_rect(midbottom=(x, 708)))
+            image = kit.picture(f"crew/{thief.key}_walk{frame}", 112)
+            surface.blit(image, image.get_rect(midbottom=(guard_x + 300 + index * 150, self.GROUND)))
         self.draw_buttons(surface)

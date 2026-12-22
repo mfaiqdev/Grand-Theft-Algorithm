@@ -20,6 +20,7 @@ DEFAULTS = {
     "story_seen": False,
     "fullscreen": False,
     "reduced_effects": False,       # no screen flashes, no flicker, no pulsing beams
+    "fill_screen": False,           # stretch the picture to the whole window (softer); see gui/window.py
 }
 VOLUME_KEYS = ("master_volume", "music_volume", "sfx_volume")
 

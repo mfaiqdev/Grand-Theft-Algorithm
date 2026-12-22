@@ -54,7 +54,6 @@ layouts, menu mock-ups).
 | **Par is computed by the project's A*** | original | the academic core becomes the scoreboard |
 | **"Need a hand?": the trained Thief AI plays your job, you can take over** | original | reinforcement learning as a feature |
 | **A building run by the trained Security AI** (jobs 6 and 8) | original | the second agent becomes a level mechanic |
-| **The rival: "the AI that got your job" robs the same vault in parallel** (job 8) | original | ties the story joke to the real agent |
 | **Keypad locks that ask DSA questions** | original | humour for the audience this game has |
 | **Click to walk with A*, press G for the live route** | original | players use A* without being taught it |
 | **Daily Heist from the seeded generator** | original | endless content with no server |
@@ -79,7 +78,7 @@ layouts, menu mock-ups).
 | 5 | Cold Cash | keypad lock with DSA riddles; Drink |
 | 6 | The Exchange | the trained Security AI runs the building; Keycard |
 | 7 | Blackout | darkness; EMP |
-| 8 | The Last Cache | Security AI + keypad + the rival Thief AI |
+| 8 | The Last Cache | Security AI + keypad + four guards + power cuts: everything at once |
 
 * **Lives and checkpoints** (rules in `heist/game.py`):
 
@@ -98,7 +97,7 @@ layouts, menu mock-ups).
   carries a random four-digit code and each job's lock wants it typed its own
   way: as written (jobs 1, 2), backwards (3, 4), sorted (5, 6), every digit
   plus one (7, 8). A wrong code raises the alert. The dialog has a clickable
-  keypad. The AI coach and the rival open the lock with the key alone
+  keypad. The AI coach opens the lock with the key alone
   (`auto_locks`), because an agent cannot type.
 * **Lockdown** (jobs 3, 4, 5, 7 and the Daily Heist; on jobs 6 and 8 the
   Security AI decides for itself). While a guard is chasing during an alarm,
@@ -106,13 +105,21 @@ layouts, menu mock-ups).
   `SECURITY_LOCK_DOOR` action with the original timers: the door shows a
   countdown, opens again by itself after 20 ticks (2.5 s) and cannot be shut
   again for 40 ticks (5 s), shown as a green ring on the door.
-* **Two more gadgets**: UV Torch (shows the answer to every lock; unlocked by
-  job 7) and Decoy (a hologram that nearby guards go to; unlocked by job 8).
+* **Two more gadgets**: UV Torch (unlocked by job 7) and Decoy (a hologram
+  that nearby guards go to; unlocked by job 8). Once the torch is used, the
+  answer every red lock is waiting for is written over that lock for the rest
+  of the job, in the dark too: the code from the key's tag changed the way the
+  job's lock wants it, or the keypad riddle's answer while the thief has no
+  key. `HeistGame.answer_for(door)` is the one rule behind what the torch
+  shows and what `solve_lock` and `try_pin` accept. Doors shut by a lockdown
+  have no code and are left out, and with no lock left to read the torch is
+  not used up.
 * **GlassBrain in a job** (`G`): `algorithms/glassbrain.py` runs the real A*
-  generator to the current objective and the board shows the tiles it
-  expanded (revealed in expansion order), its frontier and the path. The tech
-  notes (`T`) add the path cost, the number expanded and the next MinHeap
-  entries with g, h and f.
+  generator to the current objective and the board shows its path. Only the
+  path: the tiles A* expanded on the way are not drawn on the floor, in a job
+  or in the Lab, because they read as places to walk. The tech notes (`T`) give
+  the path cost, the number expanded and the next MinHeap entries with g, h
+  and f; the Search Comparison screen is where expansions are shown side by side.
 * **Risk map and risk-aware A\*** (`H`): the Random Forest's tile risk drawn on
   the floor. While it is on, A* plans with cost 1 + 20 x risk per tile, for
   GlassBrain and for click-to-walk. It is the rule `ai/risk_aware.py` uses for
@@ -126,8 +133,8 @@ layouts, menu mock-ups).
   the route. Only the picture changes: a test plays the same moves with and
   without the cut and compares guards, cameras and alert level tick by tick.
   The times are in `heist/levels.py` (`power_cut=(first, length, every)`).
-* **Progress.** Jobs unlock in order, stars and best steps are kept, twelve
-  trophies, gadgets unlock by finishing jobs.
+* **Progress.** Jobs unlock in order, stars and best steps are kept, thirteen
+  trophies (all on one screen), gadgets unlock by finishing jobs.
 * **AI & DSA Lab.** The original Human vs AI, AI vs AI and Algorithm Race
   screens, unchanged. Campaign maps can be raced there by typing their seed
   (900001 to 900008). In a job, `T` opens the tech notes and `G` the A* route.
@@ -216,9 +223,10 @@ point, stop it and run it again.
   document and in the code it is "par".
 * Frame rate, sound and mouse feel were checked headless (screenshots and
   tests), not on a physical display.
-* The rival in job 8 is the coach's agent on its own copy of the job. It acts
-  on every third tick (`RIVAL_PACE` in `gui/product/play.py`) so a person has a
-  chance; at full speed it finishes in about 13 seconds.
+* Job 8 used to run a second, AI-controlled thief on its own copy of the job
+  and draw it as a blue ghost. On the board it looked like a fault (a thief
+  moving by itself beside the player, or beside the AI walkthrough), so it was
+  removed. The trophy "Human in the Loop" is now for finishing job 8 by hand.
 * The Daily Heist gives no stars and no unlocks.
 * The older Lab screens keep their dark "Midnight Heist" look.
 
@@ -304,7 +312,7 @@ the guard's kind. Measured over 170 ticks of patrol on every job
 (8 pictures a tick): the drawing now never stands still while the guard is on
 his rounds, and is never drawn more than 1.3 tiles from his real tile (1.5 for
 the sleepy guard in the moment he gets up). The
-rival's ghost and the guards in the AI & DSA Lab go through the same code. It
+guards in the AI & DSA Lab go through the same code. It
 is drawing only: beams, catches and locks still use the real tile, and when
 the game stops (pause, capture) every guard is drawn on his real tile.
 
@@ -368,16 +376,55 @@ The beam drawn on the floor is always the range that counts. With these
 guards in place the AI coach still clears all eight jobs with all three
 thieves.
 
+**A sharp picture** (`gui/window.py`, `assets/art/`). Three things made the
+game look soft, the home screen most of all:
+
+| Cause | What was done |
+|---|---|
+| The character pictures were stored 150 pixels high and drawn up to 330 high | Rebuilt from the full-size drawings: walk frames 356 to 474 pixels high, poses about 460, the padlock 178 (it was 22). Nothing is drawn larger than its file any more; a test checks the largest use of each |
+| Windows stretches a program that does not declare itself DPI-aware (125 % and 150 % display scaling) | `stay_sharp_on_windows()` declares it before the window opens |
+| Stretching 1280 x 720 to a screen it does not divide into | By default the picture is only enlarged by whole numbers, so it is never smeared: on a 1920 x 1080 screen fullscreen shows the game at its own size with a dark frame. Settings has "Fill the screen", which stretches it to the whole window with a smooth filter, a little softer |
+
+The picture itself is still 1280 x 720: every position in the game is written
+for that size. Both window modes were started on a virtual 1920 x 1080 screen
+and photographed; Windows display scaling itself could not be tried here.
+The running shoe that was cut off flat at the edge of Faiq's and Sarah's third
+walk picture is whole again (the full running drawing is used for that frame),
+and the three walk pictures of a figure now share one height, so a figure does
+not change size from one step to the next.
+Frame times, drawn without a graphics card on two cores: menus 2 to 5 ms, a
+job 4 to 9 ms, a job with GlassBrain, the risk map and the tech notes all on
+5 to 10 ms (60 pictures a second need 16.7 ms).
+
+**Vault tiles** (`Board._draw_floor_tile`, `_draw_block` in
+`gui/product/board.py`). The floor, the walls and the outer frame are drawn
+the way the team's reference build draws them: peach tiles with a thin seam,
+a few worn tiles, a dashed warning tape around restricted rooms, a soft shadow
+under and beside every wall, teal and pink slabs with a lit top, a darker
+front and a line of shine, and a navy frame with two rivets on every block and
+a brass plate on every fourth. The blocks keep their extra height, so figures
+are still hidden behind them and overlap them in front. The hand-built maps
+already matched the reference vaults wall for wall and paint for paint (a test
+compares them with the reference rule); generated vaults in the Lab and the
+Daily Heist now use that rule too (`generated_paint` in `heist/levels.py`).
+The small maps on Pick a Job and in the Search Comparison are the board's own
+picture made smaller, so they show the same tiles.
+
+**Credits.** One centred column that rolls between two lines and fades at
+both; long lines wrap. The crew and the guard run below the text, never
+through it.
+
 **Considered and deferred.**
 
 | Idea | Why not now |
 |---|---|
 | Jobs 9 and 10 (the two unused layouts) | Each needs placing, balancing and a coach check; better done with human play-testing |
-| Different main objectives (data theft, rescue, no-alarm jobs) | The coach and the rival follow the original win rule; a new rule needs changes they understand |
+| Different main objectives (data theft, rescue, no-alarm jobs) | The coach follows the original win rule; a new rule needs changes it understands |
 | Guards talking to each other, adaptive patrols | Would change `environment/security.py`, which is kept untouched |
 | Random guard routes on replay | Breaks the fixed, tested solvability of the hand-built jobs |
 | Outfits and cosmetic unlocks | Needs new art |
 | Key remapping, resolution list | The window already scales; remapping touches every screen's input code |
+| Drawing every screen at the monitor's own resolution | Every position in the game is written for a 1280 x 720 picture; see "A sharp picture" above for what is done instead |
 | Player route against the AI route on one map | Needs a recorded-route format; the debrief already compares steps with A*, BFS and Greedy |
 | Rebuilding the Lab's side panels in the comic layout | They are recoloured and readable; a rebuild risks the demonstrations for little gain |
 | Retraining either agent | Not needed: the coach clears all eight jobs with the saved Q-table |

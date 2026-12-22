@@ -9,7 +9,9 @@ the reward numbers are all the original code.  It adds:
                       tile where it happened (the checkpoint) while the guards
                       are dazed
     signature moves   a stun on a cooldown, different for each thief
-    gadgets           smoke, mouse, jammer, drink, keycard, EMP (one use each)
+    gadgets           smoke, mouse, jammer, drink, keycard, EMP, UV torch, decoy
+                      (one use each).  The UV torch shows, for the rest of the
+                      job, the answer every red lock is waiting for
     lock puzzles      the red lock takes the key AND a quick code puzzle: the
                       key's tag carries a four-digit code and each job's lock
                       wants it typed a certain way (as written, backwards,
@@ -334,7 +336,7 @@ class HeistGame(Game):
         self.sightings_cleared = 0          # sightings the guards checked and found empty
         self.code = "".join(str(self._code_rng.randint(0, 9)) for _digit in range(CODE_DIGITS))
         self.puzzle_door = None             # the red lock that is waiting for its code
-        self.code_revealed = False          # the UV torch shows the answers
+        self.code_revealed = False          # the UV torch is on: uv_answers() says what it shows
         self.decoy = None                   # [tile, ticks left] while a hologram stands
         self.effects = []                   # things the screen should show (see pop_effects)
         return self.get_state()
@@ -556,10 +558,35 @@ class HeistGame(Game):
     def can_use(self, key):
         return self.charges.get(key, 0) > 0 and not self.is_over()
 
+    # -- the UV torch -----------------------------------------------------------
+    def code_locks(self):
+        """The red locks that still wait for a code (not doors shut by a lockdown: those open by themselves)."""
+        return sorted(door for door in self.vault.locked_doors if door not in self.relocked_doors)
+
+    def answer_for(self, door):
+        """
+        What has to be typed at this red lock right now.  With the key in hand it
+        is the code from the key's tag, changed the way this job's lock wants it.
+        Without the key a keypad lock asks its riddle instead, so the answer is
+        the riddle's.  This is exactly what solve_lock() and try_pin() check.
+        """
+        pin = self.level.pin
+        if pin and tuple(pin["door"]) == tuple(door) and not self.thief.has_key:
+            return self.level.pin_code
+        return self.lock_answer()
+
+    def uv_answers(self):
+        """{door: answer} for every lock the UV torch is lighting up (empty while it is off)."""
+        if not self.code_revealed:
+            return {}
+        return {door: self.answer_for(door) for door in self.code_locks()}
+
     def use_gadget(self, key):
         """Use one charge.  Returns True if the gadget was used."""
         if not self.can_use(key):
             return False
+        if key == "uv" and not self.code_locks():
+            return False                        # nothing left to read: the torch stays in the pocket
         gadget = GADGETS_BY_KEY[key]
         position = self.thief.position
         if key == "smoke":

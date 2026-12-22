@@ -25,7 +25,7 @@ ACHIEVEMENTS = [
     ("stack_overflow", "Stack Overflow", "Lose all three lives on one job."),
     ("interview", "Passed the Technical Interview", "Crack a keypad on the first try."),
     ("pair_programming", "Pair Programming", "Let the AI coach finish a job for you."),
-    ("human_in_loop", "Human in the Loop", "Escape The Last Cache before the rival AI."),
+    ("human_in_loop", "Human in the Loop", "Finish The Last Cache yourself, with no help from the AI coach."),
     ("full_time", "Full-Time Offer", "Finish all eight jobs."),
     ("senior", "Senior Thief", "Three stars on every job."),
     ("perfectionist", "100% Test Coverage", "Earn every challenge medal."),
@@ -274,8 +274,8 @@ def earned_achievements(progress, summary):
         earned.append("ctrl_z")
     if summary["pin_opened"] and summary["pin_fails"] == 0:
         earned.append("interview")
-    if summary["beat_rival"]:
-        earned.append("human_in_loop")
+    if summary["level"] == LEVELS[-1].number:
+        earned.append("human_in_loop")              # the coach's runs returned above: this one was played by hand
     if progress.cleared_count() == len(LEVELS):
         earned.append("full_time")
     if all(progress.stars(level.number) == 3 for level in LEVELS):

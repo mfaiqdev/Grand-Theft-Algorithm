@@ -12,8 +12,9 @@ project is at work, it is the real one:
 
     click to walk     A* (algorithms/astar.py) plans the route to the clicked tile
     G  GlassBrain     algorithms/glassbrain.py runs the real A* generator to the
-                      current objective: the tiles it expanded, its frontier
-                      and the path are drawn on the floor, tile by tile
+                      current objective and its path is drawn on the floor.
+                      Only the path: the tiles A* looked at on the way are
+                      counted in the tech notes (T), not drawn
     H  risk map       the Random Forest's tile risk (ml/).  While it is on, A*
                       plans with cost 1 + RISK_WEIGHT x risk, the same rule as
                       "A* Risk" in the Algorithm Race, for G and for clicks
@@ -49,7 +50,6 @@ from heist.levels import LEVELS, LEVELS_BY_NUMBER
 from heist.progress import earned_achievements, ACHIEVEMENT_NAMES
 
 TICK = 0.125                # seconds per game tick
-RIVAL_PACE = 3              # the rival AI acts on every third tick (a head start for humans)
 CAPTURE_TIME = 1.7          # the "CAUGHT!" interruption
 MOVE_KEYS = {
     pygame.K_w: rules.ACTION_UP, pygame.K_UP: rules.ACTION_UP,
@@ -75,7 +75,6 @@ EVENT_WORDS = {
     EVENT_POWER_OUT: ("BIJLI GAYI!", kit.YELLOW), EVENT_POWER_BACK: ("BIJLI AA GAYI!", kit.MINT),
 }
 DARK_FADE = 3.0             # how fast the lights go out and come back (per second)
-BRAIN_SPEED = 70.0          # explored tiles revealed per second when GlassBrain opens
 GADGET_SOUNDS = {"smoke": "smoke", "mouse": "squeak", "jammer": "jam", "drink": "gulp",
                  "id": "beep_ok", "emp": "zap", "uv": "beep_ok", "decoy": "jam"}
 ALERT_WORDS = ["ALL QUIET", "SUSPICIOUS", "ALARM!"]
@@ -93,17 +92,7 @@ class PlayScreen:
         self.kit = app.progress.packed_kit(self.thief)
         self.game = HeistGame(level, self.thief, self.kit)
         self.board = Board(level, self.game.vault)
-        self.board.rival_period = RIVAL_PACE
         self.security_ai = load_security_controller() if level.learning_security else None
-        self.rival = None
-        self.rival_ai = None
-        self.rival_steps = None
-        if level.rival and coach_available():
-            # The rival is the same trained Thief AI the coach uses, on its own copy
-            # of the job: three lives, Faiq's move, and the Security AI against it too.
-            self.rival = HeistGame(level, CREW_BY_KEY["faiq"])
-            self.rival_ai = Coach(self.rival)
-            self.rival_security = load_security_controller() if level.learning_security else None
         self.coach = Coach(self.game) if coached and coach_available() else None
         self.assisted = self.coach is not None
         self.trap = GameTrapDetector()
@@ -131,8 +120,6 @@ class PlayScreen:
         self.risk = None            # the learned-risk heat map (H), made when first asked for
         self.show_risk = False
         self.brain = None           # the last GlassBrain view (BrainView) of A* to the objective
-        self.brain_goal = None
-        self.brain_shown = 0.0      # how many explored tiles have been revealed so far
         self.safe_moves = ""
         self.menu = []              # buttons of the pause menu or the debrief
         self.selected = 0
@@ -194,9 +181,6 @@ class PlayScreen:
             return None
         graph = GridGraph(self.game.vault, through_locked_doors=True, extra_cost=self._risk_cost())
         self.brain = GlassBrain(astar, graph, self.game.thief.position, target).run_to_end()
-        if target != self.brain_goal:               # a new objective: show the search from the start
-            self.brain_goal = target
-            self.brain_shown = 0.0
         return self.brain.path
 
     # ------------------------------------------------------------------ input --
@@ -240,7 +224,6 @@ class PlayScreen:
             audio.play("ui_toggle")
         elif key == pygame.K_g:
             self.show_route = not self.show_route
-            self.brain_shown = 0.0
             if self.show_route:
                 self.route = self._plan_route()
             audio.play("ui_toggle")
@@ -323,7 +306,10 @@ class PlayScreen:
         if self.coach or slot >= len(self.kit):
             return
         key = self.kit[slot]
-        if self.game.use_gadget(key):
+        if key == "uv" and self.game.can_use(key) and not self.game.code_locks():
+            self.say("No lock left to read. The torch stays in your pocket.", 3.0)
+            audio.play("door_denied")
+        elif self.game.use_gadget(key):
             audio.play(GADGET_SOUNDS.get(key, "ui_confirm"))
             self.say(GADGETS_BY_KEY[key].joke, 4.0)
             self._show_effects()
@@ -478,7 +464,6 @@ class PlayScreen:
         self.time += dt
         self.phase_time += dt
         self.board.update(dt)
-        self.brain_shown += BRAIN_SPEED * dt
         self.pin_shake = max(0.0, self.pin_shake - dt)
         if self.speech_time > 0:
             self.speech_time -= dt
@@ -524,7 +509,7 @@ class PlayScreen:
 
     def _tick(self):
         game = self.game
-        self.board.snap(game, self.rival)
+        self.board.snap(game)
         before = game.thief.position
         security_action = self.security_ai.choose_action(game) if self.security_ai else None
         if self.coach:
@@ -546,12 +531,6 @@ class PlayScreen:
         self._react(info["events"])
         if game.vent_here() is not None and self.speech_time <= 0 and not self.coach and game.vent_cooldown == 0:
             self.say("A vent! Press V to crawl to the other end.", 3.0)
-        if self.rival is not None and not self.rival.is_over() and game.tick % RIVAL_PACE == 0:
-            security = self.rival_security.choose_action(self.rival) if self.rival_security else None
-            self.rival_ai.act(security)
-            if self.rival.status == rules.STATUS_WON:
-                self.rival_steps = self.rival.tick
-                self.say("The rival AI just walked out with its copy of the loot.", 5.0)
         if game.alert_level != self.last_alert:
             audio.play(("alert_calm", "alert_suspicious", "alert_alarm")[game.alert_level])
             self.last_alert = game.alert_level
@@ -613,7 +592,6 @@ class PlayScreen:
             "steps": steps, "par": par, "assisted": self.assisted, "times_seen": game.times_seen,
             "gadgets_used": game.gadgets_used, "moves_used": game.moves_used, "loot_left": loot_left,
             "pin_opened": game.pin_opened, "pin_fails": game.pin_fails, "status": game.status,
-            "beat_rival": bool(won and self.rival is not None and self.rival_steps is None),
             "stars": rating.stars(won, game.captures, steps, par, self.assisted),
             "grade": rating.grade(steps, par), "ticks": game.tick,
             "loot_count": game.thief.loot_count if won else 0,
@@ -655,14 +633,9 @@ class PlayScreen:
         game = self.game
         alpha = self.clock / TICK if self.phase == "play" else 1.0
         cursor = self.cursor if self.phase == "play" and not self.coach else None
-        brain = None
-        if self.show_route and self.brain is not None:
-            shown = int(self.brain_shown)
-            brain = (self.brain.closed[:shown],
-                     [entry.tile for entry in self.brain.frontier if not entry.stale] if shown >= len(self.brain.closed) else [])
-        route = self.route if self.show_route and (brain is None or int(self.brain_shown) >= len(self.brain.closed)) else None
-        self.board.draw(surface, game, alpha, self.time, route,
-                        self.rival, cursor, self.dark_amount, self._draw_risk if self.show_risk else None, brain)
+        route = self.route if self.show_route else None
+        self.board.draw(surface, game, alpha, self.time, route, cursor, self.dark_amount,
+                        self._draw_risk if self.show_risk else None)
         self._draw_chips(surface)
         self._draw_top(surface)
         self._draw_left(surface)
@@ -703,8 +676,9 @@ class PlayScreen:
             chips.append((f"SMOKE {game.security.smoke[2] / 8.0:.0f}s", kit.CREAM))
         if game.decoy is not None:
             chips.append((f"DECOY {game.decoy[1] / 8.0:.0f}s", kit.BLUE))
-        if game.code_revealed:
-            chips.append(("UV: " + (game.lock_answer() if game.thief.has_key or not self.level.pin else self.level.pin_code), kit.PURPLE))
+        answers = game.uv_answers()
+        if answers:                             # the same answer is written over the lock on the board
+            chips.append(("UV: TYPE " + " / ".join(sorted(set(answers.values()))), kit.PURPLE))
         if self.show_risk:
             status = self.risk.status if self.risk else "loading"
             chips.append(("RISK MAP" if status == "ready" else "RISK MAP: " + status.upper(), kit.ORANGE))
@@ -748,17 +722,12 @@ class PlayScreen:
         gold = kit.picture("props/gold", 34) if game.thief.has_loot else kit.dimmed("props/gold", 34)
         surface.blit(gold, gold.get_rect(center=(x, 388)))
         kit.text(surface, f"LOOT x{game.thief.loot_count}", 13, kit.CREAM, (x, 418), family="comic")
-        if self.rival is not None:
-            kit.text(surface, "RIVAL AI", 12, kit.BLUE, (x, 480), family="comic")
-            state = "OUT!" if self.rival_steps else ("BUSTED" if self.rival.is_over() else "ROBBING")
-            kit.text(surface, state, 14, kit.CREAM, (x, 498), family="comic")
         if self.show_route and self.brain is not None:
             risky = self._risk_cost() is not None
             kit.text(surface, "GLASSBRAIN", 11, kit.MINT, (x, 536), family="comic")
-            kit.text(surface, "A* + RISK" if risky else "A*", 13, kit.ORANGE if risky else kit.MINT, (x, 554), family="comic")
-            kit.text(surface, f"{self.brain.nodes_expanded} EXPLORED", 11, kit.CREAM, (x, 572), family="comic")
+            kit.text(surface, "A* + RISK" if risky else "A* ROUTE", 13, kit.ORANGE if risky else kit.MINT, (x, 554), family="comic")
             if self.route:
-                kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.MINT, (x, 590), family="comic")
+                kit.text(surface, f"{len(self.route) - 1} MOVES", 13, kit.CREAM, (x, 572), family="comic")
 
     def _slot_rects(self):
         x = BOARD_X + BOARD_W + 12
@@ -846,16 +815,16 @@ class PlayScreen:
         kit.title(surface, self.level.name.upper(), 68, (card.x + 40, card.y + 92), kit.YELLOW, "midleft")
         kit.text(surface, self.level.tagline, 19, kit.INK, (card.x + 42, card.y + 146), "midleft", family="bubble")
         y = kit.paragraph(surface, self.level.brief, 19, kit.INK, (card.x + 42, card.y + 182, 560, 200), line_gap=8)
-        kit.text(surface, "NEW:  " + self.level.teaches, 18, kit.TEAL, (card.x + 42, y + 18), "midleft")
+        kit.text(surface, "NEW:  " + self.level.teaches, 18, kit.TEAL, (card.x + 42, y + 16), "midleft")
         par = rating.par_steps(self.level)
-        kit.text(surface, f"Shortest possible route: {par} steps", 16, kit.PLUM, (card.x + 42, y + 48), "midleft")
+        kit.text(surface, f"Shortest possible route: {par} steps", 16, kit.PLUM, (card.x + 42, y + 41), "midleft")
         have = self.app.progress.medals.get(self.level.number, [])
         for index, (key, name, words) in enumerate(challenges.for_job(self.level.number)):
-            done = key in have
-            kit.star(surface, (card.x + 52, y + 80 + index * 22), 8, kit.YELLOW if done else (200, 184, 160))
-            kit.text(surface, f"{name}:  {words}", 14, kit.TEAL if done else kit.INK, (card.x + 70, y + 80 + index * 22),
+            done = key in have                  # the three rows end above the note, even under a four-line brief
+            kit.star(surface, (card.x + 52, y + 66 + index * 21), 8, kit.YELLOW if done else (200, 184, 160))
+            kit.text(surface, f"{name}:  {words}", 14, kit.TEAL if done else kit.INK, (card.x + 70, y + 66 + index * 21),
                      "midleft")
-        note = pygame.Rect(card.x + 40, card.bottom - 190, 570, 120)
+        note = pygame.Rect(card.x + 40, card.bottom - 158, 570, 100)
         kit.panel(surface, note, kit.PAPER, radius=12, drop=3, width=3)
         kit.text(surface, self.rejection[0], 15, kit.RED, (note.x + 16, note.y + 20), "midleft")
         kit.paragraph(surface, self.rejection[1], 14, kit.INK, (note.x + 16, note.y + 36, note.width - 32, 80),
@@ -918,7 +887,7 @@ class PlayScreen:
                 kit.text(surface, f"Digit {index + 1}", 16, kit.RED, (left, card.y + 150 + index * 62), "midleft", family="comic")
                 kit.paragraph(surface, clue, 16, kit.INK, (left, card.y + 162 + index * 62, 420, 40), line_gap=4)
             answer = self.level.pin_code
-        if game.code_revealed:
+        if game.code_revealed:                  # the torch was used on this job: it stays on
             kit.text(surface, "UV TORCH:  the answer is  " + answer, 18, kit.PURPLE, (left, card.y + 402), "midleft", family="comic")
         slots = self.pin_length
         for index in range(slots):
@@ -962,8 +931,6 @@ class PlayScreen:
             facts = [f"Lives left {summary['lives']} / {LIVES}", f"Spotted {summary['times_seen']}x"]
             if summary["assisted"]:
                 facts.append("AI assisted: 1 star at most")
-            if self.rival is not None:
-                facts.append("Beat the rival AI!" if summary["beat_rival"] else "The rival AI got out first")
             kit.text(surface, "   /   ".join(facts), 15, kit.INK, (x, card.y + 272))
             table = rating.planner_table(self.level)
             cells = "     ".join(f"{label}: {steps} steps, {explored} explored" for label, steps, explored in table)

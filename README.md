@@ -10,7 +10,8 @@ Intelligence* project.
 
 * a comic intro, three playable thieves with their own traits and signature moves
 * eight jobs that each add something (cameras, alert zones, chases, keypad
-  locks, a building run by the trained Security AI, a blackout, a rival AI)
+  locks, a building run by the trained Security AI, a blackout, and a last
+  job that uses all of it)
 * three lives per job with checkpoint recovery, six unlockable gadgets,
   stars, trophies and a save file
 * "Need a hand?": the trained Thief AI plays the job and you can take over

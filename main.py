@@ -5,8 +5,8 @@ Run this file to start the game:
 
     python main.py
 
-main.py only opens the window, switches the sound on and starts the App
-(gui/app.py).  The campaign screens live in gui/product/, the campaign rules in
+main.py only opens the window (gui/window.py keeps it sharp), switches the
+sound on and starts the App (gui/app.py).  The campaign screens live in gui/product/, the campaign rules in
 heist/, the original screens (now the "AI & DSA Lab") in gui/screens/, and the
 game rules in environment/.
 
@@ -21,7 +21,8 @@ import pygame
 
 from gui.app import App
 from gui.audio import audio
-from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+from gui.settings import Settings
+from gui.window import open_window, stay_sharp_on_windows
 
 WINDOW_TITLE = "GRAND THEFT ALGORITHM - Cache Me If You Can"
 
@@ -35,29 +36,18 @@ def load_window_icon():
         pass                                    # the icon is optional
 
 
-def create_window():
-    """
-    Open the game window.  SCALED lets the window be resized (the picture
-    scales to fit) and vsync keeps the motion smooth.  If the computer does not
-    support that, fall back to a plain fixed-size window.
-    """
-    size = (WINDOW_WIDTH, WINDOW_HEIGHT)
-    try:
-        return pygame.display.set_mode(size, pygame.SCALED | pygame.RESIZABLE, vsync=1)
-    except pygame.error:
-        return pygame.display.set_mode(size)
-
-
 def main():
     try:
         pygame.mixer.pre_init(44100, -16, 2, 512)   # a small buffer: sounds play without delay
     except pygame.error:
         pass
+    stay_sharp_on_windows()                     # before the window exists, or Windows stretches it
     pygame.init()
     load_window_icon()
     pygame.display.set_caption(WINDOW_TITLE)
-    screen = create_window()
-    app = App(screen)
+    settings = Settings()
+    screen = open_window(fill_screen=settings.get("fill_screen"))
+    app = App(screen, settings)
     audio.start(app.settings)                   # no sound card? the game simply stays silent
     audio.preload()
     app.start_product()                         # the campaign home screen

@@ -6,6 +6,7 @@ and agents keep working, on the generated vaults and on the campaign maps.
 """
 
 import os
+import sys
 import tempfile
 import unittest
 
@@ -26,7 +27,8 @@ from environment.game import (
 from environment.security import MODE_CHASE, MODE_PATROL
 from environment.vault import Vault
 from environment.vault_validator import find_problems
-from heist import rating
+from heist import rating, writing
+from gui.product import kit
 from heist.coach import Coach
 from heist.crew import CREW, CREW_BY_KEY, GADGETS
 from heist.game import (
@@ -363,6 +365,54 @@ class LockPuzzleTests(unittest.TestCase):
         game.thief.x, game.thief.y = door[0], door[1] - 1
         game.step(ACTION_DOWN)
         self.assertNotIn(door, game.vault.locked_doors)
+
+    def test_uv_torch_shows_the_answer_the_lock_accepts(self):
+        """On every job: what the torch shows is exactly what opens the lock."""
+        for level in LEVELS:
+            game = HeistGame(level, LAIBAH, ["uv"], code_seed=level.number)
+            self.assertEqual(game.uv_answers(), {})                 # off: nothing is shown
+            self.assertTrue(game.use_gadget("uv"))
+            door = game.code_locks()[0]
+            shown = game.uv_answers()
+            self.assertEqual(sorted(shown), game.code_locks(), level.name)
+            if level.pin:                                           # no key yet: the keypad's riddle
+                self.assertEqual(shown[tuple(level.pin["door"])], level.pin_code)
+            else:
+                self.assertEqual(shown[door], game.lock_answer())
+            game.thief.has_key = True                               # with the key it is the code on the tag
+            self.assertEqual(game.uv_answers()[door], game.lock_answer())
+            self.assertTrue(game.solve_lock(game.uv_answers()[door], door), level.name)
+            self.assertNotIn(door, game.uv_answers())               # that lock is open: nothing to show on it
+            self.assertTrue(game.code_revealed)
+
+    def test_uv_torch_opens_a_keypad_without_the_key(self):
+        for level in (LEVELS[4], LEVELS[7]):
+            game = HeistGame(level, LAIBAH, ["uv"])
+            door = tuple(level.pin["door"])
+            game.use_gadget("uv")
+            for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                if game.vault.is_walkable(door[0] + dx, door[1] + dy):
+                    game.thief.x, game.thief.y = door[0] + dx, door[1] + dy
+                    break
+            self.assertTrue(game.try_pin(game.uv_answers()[door]), level.name)
+            self.assertNotIn(door, game.vault.locked_doors)
+
+    def test_uv_torch_is_not_wasted_and_ignores_lockdown_doors(self):
+        game = HeistGame(LEVELS[3], LAIBAH, ["uv"])
+        door = game.code_locks()[0]
+        game.vault.unlock_door(*door)
+        self.assertEqual(game.code_locks(), [])
+        self.assertFalse(game.use_gadget("uv"))                     # no lock left: the charge is kept
+        self.assertEqual(game.charges["uv"], 1)
+        self.assertFalse(game.code_revealed)
+        game.vault.grid[door[1]][door[0]] = "D"
+        game.vault.locked_doors.add(door)
+        game.relocked_doors[door] = 10                              # shut by security: it has no code
+        self.assertEqual(game.code_locks(), [])
+        del game.relocked_doors[door]
+        self.assertTrue(game.use_gadget("uv"))
+        self.assertEqual(game.charges["uv"], 0)
+        self.assertFalse(game.use_gadget("uv"))                     # one use per job
 
     def test_uv_torch_and_decoy(self):
         game = HeistGame(LEVELS[3], LAIBAH, ["uv", "decoy"])
@@ -886,12 +936,16 @@ class ProgressTests(unittest.TestCase):
     def test_achievements(self):
         progress = Progress(self.path)
         progress.record_clear(1, 3, 70)
-        summary = {"won": True, "lives": 3, "assisted": False, "times_seen": 0, "steps": 70, "par": 75,
+        summary = {"won": True, "level": 1, "lives": 3, "assisted": False, "times_seen": 0, "steps": 70, "par": 75,
                    "loot_left": 0, "gadgets_used": 0, "moves_used": 0, "pin_opened": False,
-                   "pin_fails": 0, "beat_rival": False}
+                   "pin_fails": 0}
         earned = earned_achievements(progress, summary)
         for key in ("hello_world", "o1_escape", "a_star", "greedy", "no_dependencies"):
             self.assertIn(key, earned)
+        self.assertNotIn("human_in_loop", earned)               # that one is for the last job...
+        last = dict(summary, level=LEVELS[-1].number)
+        self.assertIn("human_in_loop", earned_achievements(progress, last))
+        self.assertNotIn("human_in_loop", earned_achievements(progress, dict(last, assisted=True)))   # ...played by hand
         self.assertEqual(progress.award(earned), earned)
         self.assertEqual(progress.award(earned), [])
         lost = dict(summary, won=False, lives=0)
@@ -1240,11 +1294,41 @@ class ScreenTests(unittest.TestCase):
         plain = astar_module.find_path(screen.game.vault, screen.game.thief.position, LEVELS[0].key,
                                        through_locked_doors=True)
         self.assertEqual(len(view.path), len(plain))
-        self.assertLess(int(screen.brain_shown), len(view.closed))  # it is revealed tile by tile...
-        self.frames(120)
-        self.assertGreaterEqual(int(screen.brain_shown), len(view.closed))     # ...until all are shown
+        self.assertEqual(screen.route, view.path)                  # the route is there at once, whole
         self.key(self.pygame.K_t)
         self.frames(4)
+
+    def test_glassbrain_draws_the_path_and_nothing_else(self):
+        """The tiles A* expanded on the way are not drawn: only the path could be walked."""
+        from gui.product.board import Board, centre
+        self.app.play_job(1)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        screen.game.grace = 10 ** 6
+        self.frames(2)
+        screen.time = 5.0                                       # one moment, so both pictures can be compared
+        screen.speech_time = 0.0
+        screen.draw(self.window)
+        before = self.window.copy()
+        self.key(self.pygame.K_g)
+        screen.time = 5.0
+        screen.speech_time = 0.0
+        screen.draw(self.window)
+        on_path = set(screen.brain.path)
+        expanded_only = [tile for tile in screen.brain.closed if tile not in on_path]
+        self.assertGreater(len(expanded_only), 10)              # A* did look at tiles beside the path
+        seen = set()
+        for watcher in screen.game.security.guards:
+            seen |= watcher.visible_tiles
+        for tile in expanded_only:
+            if tile in seen:
+                continue                                        # a beam pulses: not a fair comparison
+            self.assertEqual(self.window.get_at(centre(tile)), before.get_at(centre(tile)), tile)
+        changed = sum(1 for tile in screen.brain.path[1:-1]
+                      if any(self.window.get_at((centre(tile)[0] + dx, centre(tile)[1])) !=
+                             before.get_at((centre(tile)[0] + dx, centre(tile)[1])) for dx in range(-19, 20)))
+        self.assertGreater(changed, len(screen.brain.path) // 2)    # the path itself is drawn
+        self.assertFalse(hasattr(Board, "_draw_brain"))
 
     def test_risk_map_changes_what_astar_plans(self):
         """With H on, A* pays 1 + RISK_WEIGHT x risk per tile: the same rule as "A* Risk" in the Lab."""
@@ -1256,14 +1340,14 @@ class ScreenTests(unittest.TestCase):
         self.assertIsNone(screen._risk_cost())
         self.key(self.pygame.K_h)
         self.key(self.pygame.K_g)
-        target = screen.brain_goal
+        target = screen.brain.path[-1]
         plain = screen.brain.path_cost
         screen.risk.risks = {tile: 1.0 for tile in screen.brain.path[1:-1]}   # the model fears the direct route
         cost = screen._risk_cost()
         self.assertEqual(cost(screen.brain.path[1]), RISK_WEIGHT)
         self.assertEqual(cost((1, 1)), 0.0)
         screen._plan_route()
-        self.assertEqual(screen.brain_goal, target)
+        self.assertEqual(screen.brain.path[-1], target)
         self.assertGreater(screen.brain.path_cost, plain)           # the safe way costs more than the short one
         self.assertLess(screen.brain.path_cost, plain + RISK_WEIGHT * (len(screen.brain.path) - 2))
         self.frames(4)
@@ -1363,6 +1447,180 @@ class ScreenTests(unittest.TestCase):
                 at_the_edge = box.left <= 0 or box.right >= image.get_width()
                 self.assertFalse(at_the_edge and part.count() < 0.05 * biggest, os.path.basename(path))
 
+    def test_pictures_are_large_enough_for_where_they_are_shown(self):
+        """A picture drawn larger than its file is blurred.  The biggest use of each kind is checked."""
+        from gui.product import kit
+        needs = {"crew/{}_walk0": 330, "crew/{}_walk1": 330, "crew/{}_walk2": 330,      # home screen
+                 "crew/{}_pose": 400, "crew/{}_caught": 300}                             # debrief cards
+        for thief in CREW:
+            for name, shown in needs.items():
+                self.assertGreaterEqual(kit.picture(name.format(thief.key)).get_height(), shown, name.format(thief.key))
+        for name, shown in (("guard/walk0", 330), ("guard/walk1", 330), ("guard/walk2", 330), ("guard/laugh", 250),
+                            ("guard/dazed0", 150), ("props/padlock", 40), ("props/trophy", 52), ("props/key", 54)):
+            self.assertGreaterEqual(kit.picture(name).get_height(), shown, name)
+
+    def test_walk_frames_of_one_figure_are_one_height_and_complete(self):
+        """The three walk pictures of a figure stand on one line, and no shoe is cut off at the edge."""
+        from gui.product import kit
+        for stem in [f"crew/{thief.key}_walk" for thief in CREW] + ["guard/walk"]:
+            frames = [kit.picture(f"{stem}{index}") for index in range(3)]
+            self.assertEqual(len({frame.get_height() for frame in frames}), 1, stem)
+            for frame in frames:
+                width, height = frame.get_size()
+                for x in (0, width - 1):                        # a shoe cut by the edge is a long flat line there;
+                    solid = sum(1 for y in range(height // 2, height) if frame.get_at((x, y))[3] > 128)
+                    self.assertLess(solid, height * 0.04, stem)    # a toe that just reaches it is a few pixels
+
+    def test_vault_tiles_follow_the_reference_build(self):
+        from gui.product import board
+        from gui.product.board import Board, TILE, LIFT, PAINTS, PLATE
+        level = LEVELS[0]
+        vault = level.build_vault()
+        picture = Board(level, vault).still()
+        self.assertEqual(picture.get_size(), (board.BOARD_W, board.BOARD_H))
+
+        def top_of(x, y):
+            return tuple(picture.get_at((x * TILE + 4, y * TILE + 14)))[:3]     # a corner of the lid, clear of any mark
+        frame, teal, pink = (PAINTS[name][2] for name in ("frame", "teal", "pink"))
+        for x in range(board.COLUMNS):                          # the outer ring is the navy frame
+            self.assertEqual(top_of(x, 0), frame)
+            self.assertEqual(top_of(x, board.ROWS - 1), frame)
+        for y in range(1, board.ROWS - 1):
+            self.assertEqual(top_of(0, y), frame)
+            self.assertEqual(top_of(board.COLUMNS - 1, y), frame)
+        self.assertEqual(top_of(6, 1), teal)                    # "t" and "p" in the job's map
+        self.assertEqual(top_of(6, 4), pink)
+        plates = sum(1 for x in range(board.COLUMNS)
+                     if tuple(picture.get_at((x * TILE + 20, (board.ROWS - 1) * TILE + 12)))[:3] == PLATE)
+        self.assertEqual(plates, len([x for x in range(board.COLUMNS) if (x + board.ROWS - 1) % 4 == 1]))
+        floor = tuple(picture.get_at((2 * TILE + 30, 6 * TILE + 30)))[:3]       # plain floor, no wall near it
+        self.assertEqual(floor[0], board.FLOOR_FILL[0])
+        self.assertLessEqual(abs(floor[1] - board.FLOOR_FILL[1]), 4)
+        red = tuple(picture.get_at((12 * TILE + 30, 12 * TILE + 30)))[:3]       # inside the restricted room
+        self.assertEqual(red[0], board.RED_FILL[0])
+        shaded = tuple(picture.get_at((2 * TILE + 20, 6 * TILE + 1)))[:3]       # right under a wall: its shadow
+        self.assertLess(sum(shaded), sum(floor))
+
+    def test_generated_vaults_are_painted_like_the_jobs(self):
+        """Walls of a generated vault (the Lab, the Daily Heist) change paint in the same 6 x 4 patches."""
+        from heist.levels import generated_paint
+        self.assertEqual(generated_paint(0, 5, 101), "frame")
+        self.assertEqual(generated_paint(27, 15, 101), "frame")
+        self.assertEqual({generated_paint(x, y, 8) for x in range(6, 12) for y in range(4, 8)}, {"pink"})   # (1 + 1 + 8) % 3 == 1
+        self.assertEqual({generated_paint(x, y, 8) for x in range(12, 18) for y in range(4, 8)}, {"teal"})
+        zip_seeds = {1: 641, 2: 200, 3: 571, 4: 451, 5: 31, 6: 9, 7: 524, 8: 590}       # the seeds behind the hand-built maps
+        for level in LEVELS:
+            for y, row in enumerate(level.paint):
+                for x, letter in enumerate(row):
+                    if letter in "tp#":
+                        self.assertEqual(level.wall_paint(x, y), generated_paint(x, y, zip_seeds[level.number]), level.name)
+        daily = daily_level()
+        vault = daily.build_vault()
+        for y in range(vault.height):
+            for x in range(vault.width):
+                if vault.grid[y][x] == "#":
+                    self.assertEqual(daily.wall_paint(x, y), generated_paint(x, y, daily.seed), (x, y))
+
+    def test_all_trophies_fit_on_the_screen(self):
+        from gui.product.screens import TrophiesScreen
+        from gui.theme import WINDOW_WIDTH, WINDOW_HEIGHT
+        self.app.show_trophies()
+        screen = self.app.screen
+        self.assertIsInstance(screen, TrophiesScreen)
+        cards = screen.cards()
+        self.assertEqual(len(cards), len(ACHIEVEMENTS))
+        window = self.pygame.Rect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT)
+        for index, (_trophy, card) in enumerate(cards):
+            self.assertTrue(window.contains(card.inflate(0, 12)), index)       # with its drop shadow
+            for _other, other in cards[index + 1:]:
+                self.assertFalse(card.colliderect(other))
+        self.frames(4)
+
+    def test_credits_roll_in_one_column_above_the_runners(self):
+        from gui.product.screens import CreditsScreen
+        self.app.show_credits()
+        screen = self.app.screen
+        self.assertIsInstance(screen, CreditsScreen)
+        self.assertEqual(len([line for line in screen.lines if line[1] != "body"]), len(writing.CREDITS))
+        for _down, _kind, words in screen.lines:                # every line fits the column
+            self.assertLessEqual(kit.font(17, "bubble").size(words)[0] if _kind == "body" else 0, screen.WIDTH)
+        tallest = max(kit.picture(f"guard/walk{frame}", 124).get_height() for frame in range(3))
+        self.assertLessEqual(screen.BOTTOM, screen.GROUND - tallest)        # the text ends above their heads
+        self.frames(200)                                        # far enough for every line to pass
+
+    def test_job_eight_has_one_thief_on_the_board(self):
+        """Nobody else robs the vault beside you: not in a normal run, not in the AI walkthrough."""
+        level = LEVELS_BY_NUMBER[8]
+        self.assertFalse(hasattr(level, "rival"))
+        for words in (level.brief, level.teaches, level.tagline, " ".join(text for _when, text in level.tutorial)):
+            self.assertNotIn("rival", words.lower())
+            self.assertNotIn("ghost", words.lower())
+        for coached in (False, True):
+            self.app.play_job(8, coached=coached)
+            screen = self.app.screen
+            self.assertFalse(hasattr(screen, "rival"))
+            self.key(self.pygame.K_RETURN)
+            screen.game.grace = 10 ** 6
+            self.frames(60)
+            self.assertEqual(set(screen.board.walkers), {("guard", index) for index in range(4)})
+            self.assertEqual(screen.coach is not None, coached)
+
+    def test_uv_torch_in_a_job_writes_the_answer_on_the_lock(self):
+        from gui.product.board import centre
+        self.app.progress.gadgets = ["uv"]
+        self.app.progress.kit = ["uv"]
+        self.app.play_job(5)
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        game = screen.game
+        game.grace = 10 ** 6
+        door = tuple(LEVELS_BY_NUMBER[5].pin["door"])
+        screen.time = 5.0
+        screen.draw(self.window)
+        spot = (centre(door)[0], centre(door)[1] - 38)          # where the answer is written
+        before = self.window.get_at(spot)
+        self.key(self.pygame.K_1)
+        self.assertTrue(game.code_revealed)
+        self.assertEqual(game.uv_answers(), {door: LEVELS_BY_NUMBER[5].pin_code})
+        screen.time = 5.0
+        screen.draw(self.window)
+        self.assertNotEqual(self.window.get_at(spot), before)
+        game.vault.unlock_door(*door)                           # the lock is open: the answer goes away
+        self.frames(3)
+        self.assertEqual(game.uv_answers(), {})
+        self.app.play_job(5)                                    # a new run: use it when there is nothing to read
+        screen = self.app.screen
+        self.key(self.pygame.K_RETURN)
+        screen.game.vault.unlock_door(*door)
+        self.key(self.pygame.K_1)
+        self.assertEqual(screen.game.charges["uv"], 1)
+        self.assertIn("No lock left", screen.speech)
+
+    def test_window_stays_sharp(self):
+        from gui import window
+        from gui.settings import DEFAULTS
+        self.assertFalse(DEFAULTS["fill_screen"])               # whole-number scaling unless the player asks
+        saved = {name: os.environ.get(name) for name in ("SDL_RENDER_SCALE_QUALITY", "SDL_HINT_RENDER_SCALE_QUALITY")}
+        try:
+            window.choose_scaling(fill_screen=False)
+            self.assertEqual(os.environ["SDL_RENDER_SCALE_QUALITY"], "nearest")
+            self.assertNotIn("SDL_HINT_RENDER_SCALE_QUALITY", os.environ)
+            window.choose_scaling(fill_screen=True)
+            self.assertEqual(os.environ["SDL_RENDER_SCALE_QUALITY"], "linear")
+            self.assertEqual(os.environ["SDL_HINT_RENDER_SCALE_QUALITY"], "1")
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        if not sys.platform.startswith("win"):
+            self.assertFalse(window.stay_sharp_on_windows())    # nothing to do, and nothing breaks
+        self.app.show_settings(self.app.screen)
+        labels = [label for label, _key in __import__("gui.product.career", fromlist=["SWITCHES"]).SWITCHES]
+        self.assertTrue(any("Fill the screen" in label for label in labels))
+        self.frames(3)
+
     def test_vent_key_and_guards_screen(self):
         from gui.product.screens import GuardsScreen
         self.app.show_guards()
@@ -1444,7 +1702,7 @@ class ScreenTests(unittest.TestCase):
             for picture in range(pictures):
                 alpha = picture / float(pictures)
                 time += 0.125 / pictures
-                board._people(game, alpha, time, None)
+                board._people(game, alpha, time)
                 for index, guard in enumerate(guards):
                     if tick < warm:
                         continue
@@ -1480,7 +1738,7 @@ class ScreenTests(unittest.TestCase):
         time = 100.0
         for _picture in range(40):                              # paused: alpha stays at 1
             time += 1 / 60.0
-            board._people(game, 1.0, time, None)
+            board._people(game, 1.0, time)
         for index, guard in enumerate(game.security.guards):
             self.assertEqual(board.spots[("guard", index)],
                              (BOARD_X + guard.x * TILE + TILE // 2, BOARD_Y + guard.y * TILE + TILE - 3))
@@ -1523,7 +1781,7 @@ class ScreenTests(unittest.TestCase):
             game.step(ACTION_WAIT)
             for picture in range(8):
                 time += 0.125 / 8
-                board._people(game, picture / 8.0, time, None)
+                board._people(game, picture / 8.0, time)
             lying[game.security.clock] = (game.security.is_napping(0), board.lying[("guard", 0)])
         naps = [clock for clock, (napping, _down) in lying.items() if napping]
         self.assertEqual(len(naps), 32)

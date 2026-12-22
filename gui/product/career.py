@@ -123,7 +123,9 @@ class CareerScreen(Screen):
 
 SLIDERS = [("Master volume", "master_volume"), ("Music", "music_volume"), ("Effects", "sfx_volume")]
 SWITCHES = [("Mute everything", "muted"), ("Screen shake", "screen_shake"), ("Fullscreen", "fullscreen"),
+            ("Fill the screen (bigger, a little softer)", "fill_screen"),
             ("Reduced effects (no flashes, flicker or pulsing)", "reduced_effects")]
+NEXT_START = "fill_screen"      # this one is read when the window is opened (gui/window.py)
 
 
 class SettingsScreen(Screen):
@@ -132,7 +134,7 @@ class SettingsScreen(Screen):
     def __init__(self, app, previous=None):
         super().__init__(app)
         self.previous = previous
-        self.rows = [pygame.Rect(CX - 330, 150 + index * 62, 660, 50) for index in range(len(SLIDERS) + len(SWITCHES))]
+        self.rows = [pygame.Rect(CX - 330, 146 + index * 54, 660, 44) for index in range(len(SLIDERS) + len(SWITCHES))]
         self.row = 0                # the setting chosen with the keyboard
         self.buttons = [Button("RESET PROGRESS", "ask_reset", (CX - 330, 610, 300, 48), size=24),
                         Button("DONE", "back", (CX + 30, 610, 300, 48), size=24)]
@@ -146,7 +148,7 @@ class SettingsScreen(Screen):
 
     # -- changing a setting ---------------------------------------------------
     def _slider_rect(self, row):
-        return pygame.Rect(row.x + 280, row.y + 16, 320, 18)
+        return pygame.Rect(row.x + 280, row.y + 13, 320, 18)
 
     def change(self, index, amount=None, value=None):
         settings = self.app.settings
@@ -159,6 +161,8 @@ class SettingsScreen(Screen):
             key = SWITCHES[index - len(SLIDERS)][1]
             settings.set(key, not settings.get(key))
             apply_settings(settings, toggle_window=(key == "fullscreen"))
+            if key == NEXT_START:
+                self.message = "Saved. The picture changes the next time you start the game."
             audio.play("ui_toggle")
 
     def on_action(self, action):
@@ -257,7 +261,7 @@ class SettingsScreen(Screen):
                 label, key = SWITCHES[index - len(SLIDERS)]
                 on = bool(settings.get(key))
                 kit.text(surface, label, 20, kit.INK, (row.x + 20, row.centery), "midleft", family="comic")
-                pill = pygame.Rect(row.right - 96, row.y + 11, 76, 28)
+                pill = pygame.Rect(row.right - 96, row.y + 8, 76, 28)
                 pygame.draw.rect(surface, kit.INK, pill.inflate(6, 6), border_radius=17)
                 pygame.draw.rect(surface, kit.GREEN if on else (150, 136, 140), pill, border_radius=14)
                 pygame.draw.circle(surface, kit.CREAM, (pill.right - 14 if on else pill.x + 14, pill.centery), 11)
@@ -290,7 +294,7 @@ class SettingsScreen(Screen):
         kit.text(surface, "ERASED", 15, kit.RED, (card.x + 50, card.y + 150), "midleft", family="comic")
         kit.paragraph(surface, lost, 16, kit.INK, (card.x + 50, card.y + 164, card.width - 100, 70), line_gap=6)
         kit.text(surface, "KEPT", 15, kit.TEAL, (card.x + 50, card.y + 236), "midleft", family="comic")
-        kit.text(surface, "Volumes, mute, screen shake, fullscreen and reduced effects.", 16, kit.INK,
+        kit.text(surface, "Volumes, mute, screen shake, the window settings and reduced effects.", 16, kit.INK,
                  (card.x + 50, card.y + 262), "midleft")
         kit.text(surface, f"Type  {RESET_WORD}  to unlock the button:", 18, kit.PLUM, (CX, card.y + 312))
         box = pygame.Rect(CX - 130, card.y + 334, 260, 54)

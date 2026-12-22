@@ -93,18 +93,10 @@ class CompareScreen(Screen):
         self.picture = self._map_picture()
 
     def _map_picture(self):
-        level, vault = self.level, self.vault
-        image = pygame.Surface((vault.width * SCALE, vault.height * SCALE))
-        paint = {"teal": (28, 180, 142), "pink": (240, 104, 152), "frame": (78, 92, 152)}
-        for y in range(vault.height):
-            for x in range(vault.width):
-                rect = (x * SCALE, y * SCALE, SCALE, SCALE)
-                if vault.grid[y][x] == "#":
-                    pygame.draw.rect(image, paint[level.wall_paint(x, y)], rect, border_radius=3)
-                    pygame.draw.rect(image, kit.INK, rect, 1, border_radius=3)
-                else:
-                    pygame.draw.rect(image, (247, 180, 130) if (x + y) % 2 else (243, 172, 122), rect)
-        return image
+        """The job's vault in small: the same floor, walls and frame the board draws."""
+        from gui.product.board import Board
+        size = (self.vault.width * SCALE, self.vault.height * SCALE)
+        return pygame.transform.smoothscale(Board(self.level, self.vault).still(), size)
 
     def on_action(self, action):
         if action == "back":

@@ -25,6 +25,18 @@ from environment.vault import (
 SEED_BASE = 900000
 PAINT = {"t": "teal", "p": "pink", "#": "frame"}
 
+
+def generated_paint(x, y, seed, width=28, height=16):
+    """
+    The paint of a wall in a vault nobody painted by hand (a generated vault in
+    the Lab, the Daily Heist): the outer ring is the frame, and inside the
+    walls change between teal and pink in patches six tiles wide and four high.
+    The hand-built jobs below follow the same pattern.
+    """
+    if x in (0, width - 1) or y in (0, height - 1):
+        return "frame"
+    return "pink" if (x // 6 + y // 4 + seed) % 3 == 1 else "teal"
+
 _L1 = [
     "############################",
     "#.....t...........t........#",
@@ -184,7 +196,7 @@ class Level:
     def __init__(self, number, name, paint, start, key, gold, gems, energy,
                  guards, cameras, zones, tagline, brief, teaches, intro=None,
                  unlocks=None, pin=None, learning_security=False, dark=False,
-                 rival=False, tutorial=(), power_cut=None, lock_puzzle="copy", lockdown=False,
+                 tutorial=(), power_cut=None, lock_puzzle="copy", lockdown=False,
                  vents=(), guard_kinds=()):
         self.number = number
         self.seed = SEED_BASE + number
@@ -206,7 +218,6 @@ class Level:
         self.pin = pin                      # None or {"door": (x, y), "clues": [(text, digit), ...]}
         self.learning_security = learning_security
         self.dark = dark
-        self.rival = rival
         self.tutorial = list(tutorial)      # [(trigger, text), ...] shown once in order
         # Load-shedding: (first tick, ticks it lasts, ticks from one cut to the next), or None.
         # During a cut the screen is dark except for guards, cameras and their beams.
@@ -377,18 +388,18 @@ LEVELS = [
                    (19, 4, ["up", "right"])],
           zones=[(1, 9, 11, 14), (19, 1, 26, 4)],
           tagline="The bank that hired an AI instead of you.",
-          brief="Head office. The Security AI runs the building, and the bank's other "
-                "new hire, the AI that got your job, is robbing the same vault on its "
-                "own copy of the heist. Escape before it does.",
-          teaches="Everything, and a rival who never sleeps",
+          brief="Head office, run by the AI that got your job. Four guards, four cameras, "
+                "a keypad lock, restricted floors and the lights on a timer. Everything "
+                "you have learned, in one building.",
+          teaches="Everything at once",
           intro=["JOB APPLICATION 127 sends its regards.", "Regards returned. With interest."],
-          unlocks="decoy", learning_security=True, rival=True, power_cut=(40, 56, 136), lock_puzzle="plus1",
+          unlocks="decoy", learning_security=True, power_cut=(40, 56, 136), lock_puzzle="plus1",
           vents=[((1, 1), (26, 14))], guard_kinds=["veteran", "slim", "nervous", "heavy"],
           pin={"door": (1, 8), "clues": [
               ("Stack push, push, pop. Items left", 1),
               ("Edges in a tree with 5 nodes", 4),
               ("Worst-case comparisons, binary search over 8 sorted items", 4)]},
-          tutorial=[("start", "The blue ghost is the trained Thief AI playing this same job. Beat it out.")]),
+          tutorial=[("start", "The last one. The Security AI picks its move every tick. The red lock takes the key or the riddle.")]),
 ]
 
 LEVELS_BY_SEED = {level.seed: level for level in LEVELS}
@@ -442,9 +453,8 @@ def daily_level(day=None):
     for y, row in enumerate(vault.grid):
         letters = ""
         for x, tile in enumerate(row):
-            edge = x in (0, vault.width - 1) or y in (0, vault.height - 1)
             if tile == WALL:
-                letters += "#" if edge else ("p" if (x // 3 + y // 2 + seed) % 3 == 0 else "t")
+                letters += {"frame": "#", "pink": "p", "teal": "t"}[generated_paint(x, y, seed, vault.width, vault.height)]
             else:
                 letters += tile if tile in (DOOR, LOCKED_DOOR, EXIT) else "."
         paint.append(letters)

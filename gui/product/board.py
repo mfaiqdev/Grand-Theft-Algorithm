@@ -3,13 +3,16 @@ board.py - Draws a campaign vault.
 
 The picture is built in layers, back to front:
 
-    floor        tiles, red restricted rooms, door rails, the exit pad
+    floor        tiles with thin seams, red restricted rooms edged with warning
+                 tape, soft shadows beside the walls, door rails, the exit pad
     beams        what cameras (purple) and guards (yellow, red when chasing)
                  can see.  The coloured tiles ARE the rule: the game's own
                  visible_tiles sets are drawn, nothing is estimated.
     items        key, loot, energy cells
     rows         for every row from top to bottom: its wall blocks, then the
-                 people standing in that row.  Blocks are a little taller than
+                 people standing in that row.  A block is a slab with a lit top
+                 and a darker front: teal or pink inside the vault, riveted navy
+                 with brass plates for the outer frame.  Blocks are a little taller than
                  a tile, so someone behind a block is partly hidden by it and
                  someone in front overlaps it.  That gives the room its depth.
                  Guards are drawn gliding from tile to tile at their own even
@@ -17,6 +20,7 @@ The picture is built in layers, back to front:
                  draw_guard): the sleepy one lies down to sleep, the nervous
                  one shivers, the heavy one waddles, the runner leans into it.
     effects      smoke, stun stars, thrown shoes, the wind-up mouse, pop-up words
+    UV torch     once it is on, the answer every red lock wants, written over the lock
     darkness     on the Blackout job everything is dark except near the thief
                  and inside torch and camera beams; in a power cut the thief
                  sees only itself, the guards, the cameras and their beams
@@ -40,15 +44,22 @@ COLUMNS, ROWS = 28, 16
 BOARD_W, BOARD_H = COLUMNS * TILE, ROWS * TILE
 LIFT = 8                    # how far a block's top is raised above the floor
 
-FLOOR = (247, 180, 130)
-FLOOR_ALT = (243, 172, 122)
-FLOOR_RED = (240, 128, 112)
-FLOOR_RED_ALT = (235, 120, 106)
-PAINTS = {      # top, side, shine
-    "teal": ((28, 180, 142), (14, 116, 96), (126, 236, 202)),
-    "pink": ((240, 104, 152), (178, 56, 104), (255, 176, 206)),
-    "frame": ((78, 92, 152), (44, 52, 98), (128, 144, 204)),
+# The tiles are drawn the way the team's reference build draws them.
+FLOOR_FILL = (255, 182, 132)        # a tile; every tile is up to 4 shades warmer (see tile_noise)
+FLOOR_LIGHT = (255, 184, 129)       # its right and bottom edge
+FLOOR_SEAM = (241, 157, 114)        # its top and left edge: the thin line between two tiles
+FLOOR_SPECK = (228, 133, 104)
+RED_FILL = (248, 146, 126)          # the same three for a restricted tile
+RED_LIGHT = (233, 135, 115)
+RED_SEAM = (216, 111, 111)
+TAPE = (232, 96, 84)                # the dashed line where a restricted room meets plain floor
+PAINTS = {      # rim, front, top, lit edge of the top, shine
+    "teal": ((19, 65, 75), (0, 116, 102), (10, 183, 141), (49, 219, 174), (147, 249, 203)),
+    "pink": ((83, 32, 73), (181, 54, 116), (242, 104, 160), (255, 152, 174), (255, 207, 204)),
+    "frame": ((23, 49, 74), (53, 64, 117), (70, 87, 148), (103, 124, 189), (164, 190, 235)),
 }
+PLATE = (255, 203, 101)             # the brass plates on the outer frame
+SHADE_BELOW, SHADE_BESIDE = 18, 12  # how far a wall's shadow reaches over the floor (pixels)
 ITEM_ART = {ITEM_KEY: "props/key", ITEM_GOLD: "props/gold", ITEM_GEM: "props/gem", ITEM_ENERGY: "props/energy"}
 SHOT_ART = {"laibah": ("props/heel", "THAK!"), "sarah": ("props/pin", "BONK!"), "faiq": ("props/gum", "POP!")}
 THIEF_HEIGHT = 56
@@ -76,6 +87,11 @@ def tile_at(pixel):
     x = (pixel[0] - BOARD_X) // TILE
     y = (pixel[1] - BOARD_Y) // TILE
     return (x, y) if 0 <= x < COLUMNS and 0 <= y < ROWS else None
+
+
+def tile_noise(x, y):
+    """A fixed number 0..255 for a tile, the same every time: small differences from tile to tile."""
+    return ((x * 73856093) ^ (y * 19349663) ^ 0x5bd1e995) >> 3 & 255
 
 
 UNIFORM_HUES = (220.0, 300.0)       # the lavender shirt and the purple trousers and cap of the drawing
@@ -383,10 +399,9 @@ class Board:
         self.before = {}            # who stood where before the last tick
         self.facing = {}            # last left/right direction of each actor
         self.moving = {}
-        self.walkers = {}           # a Walker for every guard and for the rival
+        self.walkers = {}           # a Walker for every guard
         self.spots = {}             # where each of them was drawn this frame (pixels)
         self.lying = {}             # how far each sleepy guard has lain down, 0 to 1
-        self.rival_period = 3       # ticks the rival takes for one tile
         self._alpha = None
         self._time = None
         self._held = 0.0
@@ -398,17 +413,11 @@ class Board:
     # -- static layers --------------------------------------------------------------
     def _build_floor(self, vault):
         image = pygame.Surface((BOARD_W, BOARD_H))
-        speck = random.Random(self.level.seed)
         for y in range(ROWS):
             for x in range(COLUMNS):
-                red = vault.is_restricted(x, y)
-                even = (x + y) % 2 == 0
-                colour = (FLOOR_RED if even else FLOOR_RED_ALT) if red else (FLOOR if even else FLOOR_ALT)
-                rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
-                pygame.draw.rect(image, colour, rect)
-                if speck.random() < 0.3:
-                    dot = (rect.x + speck.randint(6, 32), rect.y + speck.randint(6, 32))
-                    pygame.draw.circle(image, tuple(max(0, c - 22) for c in colour), dot, 2)
+                self._draw_floor_tile(image, x, y, vault.is_restricted(x, y))
+        self._draw_tape(image, vault)
+        self._draw_wall_shadows(image, vault)
         for y in range(ROWS):
             for x in range(COLUMNS):
                 if vault.grid[y][x] in (DOOR, LOCKED_DOOR, OPEN_DOOR):
@@ -430,6 +439,65 @@ class Board:
         return image
 
     @staticmethod
+    def _draw_floor_tile(image, x, y, restricted):
+        """One tile: a fill, a darker seam along its top and left, a lighter line along the other two."""
+        rect = pygame.Rect(x * TILE, y * TILE, TILE, TILE)
+        warm = tile_noise(x, y) % 5
+        if restricted:
+            fill, light, seam = (RED_FILL[0], RED_FILL[1] + warm, RED_FILL[2]), RED_LIGHT, RED_SEAM
+        else:
+            fill = (FLOOR_FILL[0], FLOOR_FILL[1] + warm, FLOOR_FILL[2] + warm)
+            light, seam = (FLOOR_LIGHT[0], FLOOR_LIGHT[1] + warm, FLOOR_LIGHT[2] + warm), FLOOR_SEAM
+        image.fill(fill, rect)
+        right, bottom = rect.right - 1, rect.bottom - 1
+        pygame.draw.line(image, light, (rect.x, bottom), (right, bottom))
+        pygame.draw.line(image, light, (right, rect.y), (right, bottom))
+        pygame.draw.line(image, seam, rect.topleft, (right - 1, rect.y))
+        pygame.draw.line(image, seam, rect.topleft, (rect.x, bottom - 1))
+        if warm == 1 and not restricted:                        # a few tiles are a little worn
+            for dx, dy in ((9, 16), (16, 12), (19, 21)):
+                pygame.draw.ellipse(image, FLOOR_SPECK, (rect.x + dx, rect.y + dy, 5, 3))
+
+    @staticmethod
+    def _draw_tape(image, vault):
+        """A dashed warning line where a restricted room meets ordinary floor."""
+        def plain_floor(x, y):
+            return 0 <= x < COLUMNS and 0 <= y < ROWS and vault.grid[y][x] != WALL and not vault.is_restricted(x, y)
+        for y in range(ROWS):
+            for x in range(COLUMNS):
+                if vault.grid[y][x] == WALL or not vault.is_restricted(x, y):
+                    continue
+                left, top, right, bottom = x * TILE, y * TILE, x * TILE + TILE, y * TILE + TILE
+                edges = (((x, y - 1), (left, top), (right, top)), ((x, y + 1), (left, bottom), (right, bottom)),
+                         ((x - 1, y), (left, top), (left, bottom)), ((x + 1, y), (right, top), (right, bottom)))
+                for neighbour, start, end in edges:
+                    if not plain_floor(*neighbour):
+                        continue
+                    for dash in range(0, TILE, 10):             # 6 pixels of tape, 4 of gap
+                        a = mix(start, end, dash / float(TILE))
+                        b = mix(start, end, (dash + 6) / float(TILE))
+                        pygame.draw.line(image, TAPE, a, b, 2)
+
+    @staticmethod
+    def _draw_wall_shadows(image, vault):
+        """A soft shadow on the floor below and to the right of every wall: the room gets depth."""
+        below = pygame.Surface((TILE, SHADE_BELOW), pygame.SRCALPHA)
+        for row in range(SHADE_BELOW):
+            pygame.draw.line(below, (0, 0, 0, int(90 * (1 - row / float(SHADE_BELOW)) ** 2)), (0, row), (TILE, row))
+        beside = pygame.Surface((SHADE_BESIDE, TILE), pygame.SRCALPHA)
+        for column in range(SHADE_BESIDE):
+            pygame.draw.line(beside, (0, 0, 0, int(100 * (1 - column / float(SHADE_BESIDE)) ** 2)),
+                             (column, 0), (column, TILE))
+        for y in range(ROWS):
+            for x in range(COLUMNS):
+                if vault.grid[y][x] == WALL:
+                    continue
+                if y > 0 and vault.grid[y - 1][x] == WALL:
+                    image.blit(below, (x * TILE, y * TILE))
+                if x > 0 and vault.grid[y][x - 1] == WALL:
+                    image.blit(beside, (x * TILE, y * TILE))
+
+    @staticmethod
     def _door_is_sideways(vault, x, y):
         """True when the walls are left and right of the door (you walk up or down through it)."""
         return vault.grid[y][x - 1] == WALL and vault.grid[y][x + 1] == WALL
@@ -446,33 +514,53 @@ class Board:
     def _build_row(self, vault, y):
         strip = pygame.Surface((BOARD_W, TILE + LIFT), pygame.SRCALPHA)
         for x in range(COLUMNS):
-            if vault.grid[y][x] != WALL:
-                continue
-            top, side, shine = PAINTS[self.level.wall_paint(x, y)]
-            block = pygame.Rect(x * TILE, 0, TILE, TILE + LIFT)
-            pygame.draw.rect(strip, side, block, border_radius=8)
-            face = pygame.Rect(x * TILE, 0, TILE, TILE)
-            pygame.draw.rect(strip, top, face, border_radius=8)
-            pygame.draw.rect(strip, shine, (face.x + 6, face.y + 5, TILE - 16, 5), border_radius=3)
-            pygame.draw.rect(strip, kit.INK, block, 2, border_radius=8)
-            frame = self.level.wall_paint(x, y) == "frame"
-            if frame and (x + y) % 4 == 1:
-                pygame.draw.rect(strip, kit.YELLOW, (face.x + 12, face.y + 15, 16, 10), border_radius=5)
-                pygame.draw.rect(strip, kit.INK, (face.x + 12, face.y + 15, 16, 10), 2, border_radius=5)
-            elif not frame and (x * 7 + y * 3) % 5 == 0:
-                gem = [(face.centerx, face.y + 12), (face.centerx + 7, face.centery),
-                       (face.centerx, face.bottom - 12), (face.centerx - 7, face.centery)]
-                pygame.draw.polygon(strip, shine, gem)
+            if vault.grid[y][x] == WALL:
+                self._draw_block(strip, x, y, self.level.wall_paint(x, y))
         return strip
 
+    @staticmethod
+    def _draw_block(strip, x, y, paint):
+        """
+        One wall block: a slab seen from a little above.  A dark rim, the front
+        face, and on top of it the lit top face (the lid) with a line of shine.
+        The outer frame is navy with two rivets, and every fourth block carries
+        a brass plate; inside the vault some blocks have a diamond pressed in.
+        """
+        rim, front, top, lit, shine = PAINTS[paint]
+        left = x * TILE
+        block = pygame.Rect(left, 0, TILE, TILE + LIFT)
+        pygame.draw.rect(strip, rim, block, border_radius=6)
+        pygame.draw.rect(strip, front, block.inflate(-3, -3), border_radius=6)
+        lid = pygame.Rect(left + 1, 1, TILE - 2, TILE - 2)
+        pygame.draw.rect(strip, lit, lid, border_radius=6)
+        pygame.draw.rect(strip, top, lid.inflate(-4, -4).move(0, 1), border_radius=6)
+        pygame.draw.line(strip, shine, (left + 7, 3), (left + 23, 3), 2)
+        middle = lid.centery
+        if paint == "frame":
+            for rivet in (8, 31):
+                pygame.draw.circle(strip, rim, (left + rivet, middle), 2)
+            if (x + y) % 4 == 1:
+                pygame.draw.rect(strip, rim, (left + 11, middle - 8, 18, 15), border_radius=3)
+                pygame.draw.rect(strip, PLATE, (left + 14, middle - 5, 12, 8), border_radius=2)
+        elif (x * 5 + y) % 7 == 0:
+            pygame.draw.polygon(strip, lit, [(left + 13, middle), (left + 20, middle - 7),
+                                             (left + 27, middle), (left + 20, middle + 7)])
+        groove = TILE + LIFT - 5                                # a line across the front face
+        pygame.draw.line(strip, rim, (left + 7, groove), (left + 32, groove))
+
+    def still(self):
+        """The empty vault (floor and walls, nobody in it) as one picture: for thumbnails and previews."""
+        image = self.floor.copy()
+        for y, strip in enumerate(self.rows):
+            image.blit(strip, (0, y * TILE - LIFT))
+        return image
+
     # -- movement between ticks -------------------------------------------------------
-    def snap(self, game, rival=None):
+    def snap(self, game):
         """Call just before game.step(): remembers where everybody stands."""
         self.before = {"thief": game.thief.position}
         for index, guard in enumerate(game.security.guards):
             self.before[("guard", index)] = guard.position
-        if rival is not None:
-            self.before["rival"] = rival.thief.position
 
     def _place(self, who, now, alpha):
         old = self.before.get(who, now)
@@ -625,25 +713,26 @@ class Board:
                 self.burst(effect["tile"], kit.YELLOW, 8)
 
     # -- drawing --------------------------------------------------------------------------
-    def draw(self, surface, game, alpha, time, route=None, rival=None, cursor=None, power_cut=0.0,
-             overlay=None, brain=None):
-        """power_cut: 0 = lights on ... 1 = a power cut in full darkness."""
+    def draw(self, surface, game, alpha, time, route=None, cursor=None, power_cut=0.0, overlay=None):
+        """
+        route      the tiles of a planned path (GlassBrain, a searcher in the Lab).  Only
+                   the path is drawn: the tiles a search looked at on the way are not,
+                   so nobody mistakes them for places to walk.
+        power_cut  0 = lights on ... 1 = a power cut in full darkness.
+        """
         darkness = 1.0 if self.level.dark else power_cut
         surface.blit(self.floor, (BOARD_X, BOARD_Y))
         self._draw_locks(surface, game, time)
         self._draw_beams(surface, game, time)
         if overlay is not None:
             overlay(surface)                        # the risk heat map, under the people
-        if darkness < 0.02:
-            if brain:
-                self._draw_brain(surface, *brain)
-            if route:
-                self._draw_route(surface, route, time)
+        if darkness < 0.02 and route:
+            self._draw_route(surface, route, time)
         if cursor is not None:
             rect = pygame.Rect(BOARD_X + cursor[0] * TILE, BOARD_Y + cursor[1] * TILE, TILE, TILE)
             pygame.draw.rect(surface, kit.WHITE, rect.inflate(-4, -4), 2, border_radius=8)
         self._draw_items(surface, game, time)
-        people = self._people(game, alpha, time, rival)
+        people = self._people(game, alpha, time)
         for y in range(ROWS):
             surface.blit(self.rows[y], (BOARD_X, BOARD_Y + y * TILE - LIFT))
             for row, draw in people:
@@ -654,10 +743,9 @@ class Board:
             self._marker(surface, self._place("thief", game.thief.position, alpha), time)
         if darkness >= 0.02:
             self._draw_darkness(surface, game, alpha, darkness, spotlight=self.level.dark)
-            if brain:                               # A* does not need the lights on
-                self._draw_brain(surface, *brain)
-            if route:
+            if route:                               # A* does not need the lights on
                 self._draw_route(surface, route, time)
+        self._draw_uv(surface, game, time)
         self._draw_effects(surface)
 
     def _draw_locks(self, surface, game, time):
@@ -680,6 +768,26 @@ class Board:
             cx, cy = centre((x, y))
             share = ticks / 40.0
             pygame.draw.arc(surface, kit.GREEN, (cx - 15, cy - 15, 30, 30), 0, math.tau * share, 4)
+
+    def _draw_uv(self, surface, game, time):
+        """
+        The UV torch: every red lock it lights glows purple and the answer that
+        lock is waiting for is written over it.  Drawn after the darkness, so it
+        can be read on the Blackout job and in a power cut too.
+        """
+        answers = getattr(game, "uv_answers", dict)()           # the Lab's games have no torch
+        for (x, y), answer in answers.items():
+            cx, cy = centre((x, y))
+            width = 3 if kit.reduced else 3 + int(1.5 + 1.5 * math.sin(time * 6))
+            pygame.draw.rect(surface, kit.PURPLE, (cx - TILE // 2 - 3, cy - TILE // 2 - 3, TILE + 6, TILE + 6),
+                             width, border_radius=11)
+            above = y > 1                                       # a lock in the top rows: write below it
+            middle = (cx, cy - TILE + 2 if above else cy + TILE + 2)
+            plate = kit.text(None, answer, 24, kit.WHITE, middle, family="comic").inflate(20, 8)
+            kit.panel(surface, plate, (62, 30, 110), radius=9, drop=3, width=3)
+            kit.text(surface, answer, 24, (228, 200, 255), plate.center, family="comic")
+            kit.text(surface, "UV", 11, kit.PURPLE, (plate.centerx, plate.y - 7 if above else plate.bottom + 11),
+                     outline=kit.INK)
 
     def _draw_beams(self, surface, game, time):
         """What every camera and guard sees: a bright fill with a brighter rim."""
@@ -707,18 +815,6 @@ class Board:
                     pygame.draw.line(veil, rim, (right - 1, top), (right - 1, bottom), 3)
         surface.blit(veil, (BOARD_X, BOARD_Y))
 
-    def _draw_brain(self, surface, closed, frontier):
-        """GlassBrain: every tile A* expanded (filled dot) and its frontier (ring)."""
-        for index, tile in enumerate(closed):
-            cx, cy = centre(tile)
-            newest = index >= len(closed) - 3
-            pygame.draw.circle(surface, kit.INK, (cx, cy), 7)
-            pygame.draw.circle(surface, kit.WHITE if newest else (90, 200, 235), (cx, cy), 5)
-        for tile in frontier:
-            cx, cy = centre(tile)
-            pygame.draw.circle(surface, kit.INK, (cx, cy), 9, 4)
-            pygame.draw.circle(surface, kit.YELLOW, (cx, cy), 8, 2)
-
     def _draw_route(self, surface, route, time):
         points = [centre(tile) for tile in route]
         for index in range(len(points) - 1):
@@ -742,7 +838,7 @@ class Board:
             ex, ey = centre(game.vault.exit_pos)
             pygame.draw.circle(surface, kit.MINT, (ex, ey), 22 + int(4 * math.sin(time * 5)), 3)
 
-    def _people(self, game, alpha, time, rival):
+    def _people(self, game, alpha, time):
         people = []
         key = game.character.key
         frame = int(time * 10) % 3
@@ -759,11 +855,6 @@ class Board:
             change = passed[1] / LIE_DOWN_TIME
             self.lying[who] = max(0.0, min(1.0, self.lying.get(who, 0.0) + (change if asleep else -change)))
             people.append((self._row(feet), self._guard_drawer(game, index, guard, feet, time)))
-        if rival is not None and not rival.is_over():
-            feet = self._walk("rival", rival.thief.position, self.rival_period, passed, is_floor)
-            walker = self.walkers["rival"]
-            frame_rival = int(walker.walked * FRAMES_PER_TILE) % 3 if walker.moving else 1
-            people.append((self._row(feet), self._rival_drawer(key, feet, frame_rival)))
         if game.decoy is not None:
             people.append((game.decoy[0][1], self._decoy_drawer(key, game.decoy, time)))
         feet = self._place("thief", game.thief.position, alpha)
@@ -808,19 +899,6 @@ class Board:
             if int(time * 18) % 5:
                 surface.blit(image, image.get_rect(midbottom=(cx, cy + TILE // 2 - 3)))
             pygame.draw.ellipse(surface, kit.BLUE, (cx - 18, cy + 8, 36, 12), 3)
-        return draw
-
-    def _rival_drawer(self, key, feet, frame):
-        def build():
-            ghost = kit.picture(f"crew/faiq_walk{frame}", THIEF_HEIGHT, flip).copy()
-            ghost.fill((90, 170, 255, 150), special_flags=pygame.BLEND_RGBA_MULT)
-            return ghost
-        flip = not self.facing.get("rival", True)
-        image = kit.remember(("rival_ghost", frame, flip), build)
-
-        def draw(surface):
-            surface.blit(image, image.get_rect(midbottom=feet))
-            kit.text(surface, "AI", 13, kit.BLUE, (feet[0], feet[1] - THIEF_HEIGHT - 6), outline=kit.INK)
         return draw
 
     def _guard_drawer(self, game, index, guard, feet, time):

@@ -7,7 +7,6 @@ Kept in one file so the jokes can be proof-read (and replaced) in one place.
 import random
 
 TAGLINE = "Three graduates. Zero job offers. Eight banks."
-CAREER_TITLE = "Specialist in unauthorised system access and unconventional asset acquisition"
 
 # Shown on the briefing card while a job loads.
 REJECTIONS = [

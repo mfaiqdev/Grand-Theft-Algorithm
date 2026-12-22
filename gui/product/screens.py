@@ -89,7 +89,6 @@ class HomeScreen(Screen):
         stars = self.app.progress.total_stars()
         kit.text(surface, f"{self.app.progress.cleared_count()} of {len(LEVELS)} jobs done   /   {stars} of "
                  f"{len(LEVELS) * 3} stars", 15, kit.MINT, (CX, 668))
-        kit.text(surface, "Current occupation: " + writing.CAREER_TITLE, 12, (190, 226, 214), (CX, 696), bold=False)
 
 
 class ComicScreen(Screen):
